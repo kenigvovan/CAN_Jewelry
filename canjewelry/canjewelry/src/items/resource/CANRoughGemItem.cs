@@ -41,7 +41,7 @@ namespace canjewelry.src.items.resource
                 return;
             }
             bool mainStatHeaderAdded = false;
-            int gemTier = itemStack.Collectible.Attributes?["canGemType"].AsInt() ?? 0;
+            int gemTier = itemStack.Collectible.Attributes?[CANJWConstants.GEM_TIER].AsInt() ?? 0;
             if (gemType != null && canjewelry.config.PossibleGemBuffs.TryGetValue(gemType, out var possibleBuffs))
             {
                 foreach(var buffName in possibleBuffs)
@@ -71,50 +71,20 @@ namespace canjewelry.src.items.resource
                             dsc.AppendLine(Lang.Get("canjewelry:rough-gem-possible-stats-header"));
                             mainStatHeaderAdded = true;
                         }
-                        if (buffName.Equals("maxhealthExtraPoints"))
-                        {
-                            dsc.Append(Lang.Get("canjewelry:buff-name-" + buffName))
-                                .Append(string.Format(" {0}/{1}", range[0], range[1]))
-                                .AppendLine();
-                        }
-                        else
-                        {
-                            dsc.Append(Lang.Get("canjewelry:buff-name-" + buffName))
-                                .Append(string.Format("{0}/{1}", (range[0] > 0
-                                                                    ? " +" + Math.Round(range[0] * 100, 3)
-                                                                    : Math.Round(range[0] * 100, 3)) + "%",
-                                                                range[1] > 0
-                                                                    ? " +" + Math.Round(range[1] * 100, 2)
-                                                                    : Math.Round(range[1] * 100, 2))).Append("%")
-                                .AppendLine();
-                
-                        }
+                        dsc.Append(CANBuffText.Name(buffName)).Append(' ').AppendLine(CANBuffText.Range(buffName, range));
                     }
 
                 }
                 return;
             }
 
-            if (inSlot.Itemstack.Collectible.Attributes.KeyExists("canGemTypeToAttribute"))
+            if (inSlot.Itemstack.Collectible.Attributes.KeyExists(CANJWConstants.GEM_TYPE_TO_BUFF))
             {
-                string buffName = inSlot.Itemstack.Collectible.Attributes["canGemTypeToAttribute"].ToString();
-                if (buffName.Equals("maxhealthExtraPoints"))
+                string buffName = inSlot.Itemstack.Collectible.Attributes[CANJWConstants.GEM_TYPE_TO_BUFF].ToString();
+                if (canjewelry.config.gems_buffs.TryGetValue(buffName, out var buffValuesDict)
+                    && buffValuesDict.TryGetValue(gemTier.ToString(), out float value))
                 {
-                    if (canjewelry.config.gems_buffs.TryGetValue(buffName, out var buffValuesDict)
-                        && buffValuesDict.TryGetValue(gemTier.ToString(), out float flatValue))
-                    {
-                        dsc.Append(Lang.Get("canjewelry:buff-name-" + buffName)).Append(" +" + flatValue);
-                    }
-                }
-                else
-                {
-                    if (canjewelry.config.gems_buffs.TryGetValue(buffName, out var buffValuesDict)
-                        && buffValuesDict.TryGetValue(gemTier.ToString(), out float rawValue))
-                    {
-                        float buffValue = rawValue * 100;
-                        dsc.Append(Lang.Get("canjewelry:buff-name-" + buffName));
-                        dsc.Append(buffValue > 0 ? " +" + Math.Round(buffValue) + "%" : " " + Math.Round(buffValue) + "%");
-                    }
+                    dsc.Append(CANBuffText.Name(buffName)).Append(' ').Append(CANBuffText.Value(buffName, value));
                 }
             }
             dsc.AppendLine();

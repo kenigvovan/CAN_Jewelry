@@ -239,10 +239,9 @@ namespace canjewelry.src.utils
         {
             if (cfg == null || !cfg.CaratBudgetEnabled || item?.Collectible == null) return null;
 
-            // A carved piece carries its own budget, decided by how it was carved.
-            float onStack = item.Attributes?.GetFloat(CANJWConstants.CARAT_BUDGET, 0) ?? 0;
-            if (onStack > 0) return onStack;
-
+            // Only the type and the config decide it. Jewelry crafted from carved pieces before
+            // that kept a budget summed from them on the stack; it is ignored, so old pieces hold
+            // what new ones of their kind do.
             float own = item.Collectible.Attributes?[CANJWConstants.CARAT_BUDGET].AsFloat(0) ?? 0;
             if (own > 0) return own;
 

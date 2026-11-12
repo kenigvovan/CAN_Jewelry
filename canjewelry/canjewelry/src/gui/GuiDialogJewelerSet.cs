@@ -110,11 +110,12 @@ namespace canjewelry.src.jewelry
             {
                 var tree = encrustable.Attributes.GetTreeAttribute(CANJWConstants.ITEM_ENCRUSTED_STRING);
                 int[] tiers = EncrustableCB.GetSocketsTiers(encrustable);
+                // A card grows when its status line wraps, so each one starts below the last.
+                cardsBottom = CardsTop;
                 for (int i = 0; i < maxSocketNumber; i++)
                 {
-                    AddSocketCard(jewelerComposer, encrustable, tree, tiers, i, CardsTop + i * (CardHeight + CardGap), columnWidth);
+                    cardsBottom += AddSocketCard(jewelerComposer, encrustable, tree, tiers, i, cardsBottom, columnWidth) + CardGap;
                 }
-                cardsBottom = CardsTop + maxSocketNumber * (CardHeight + CardGap);
             }
 
             double leftTop = AddTotals(jewelerComposer, encrustable, encrustable != null ? 56 : 30);
@@ -206,13 +207,17 @@ namespace canjewelry.src.jewelry
         {
             public readonly ElementBounds Frame, Title, Icon, SecondIcon, Info, GemInfo, ReadySlot, Primary, Secondary, Status;
 
-            public CardLayout(double x, double top, double width)
+            public readonly double Height;
+
+            /// <param name="statusExtra">How much taller than one line the status text is.</param>
+            public CardLayout(double x, double top, double width, double statusExtra = 0)
             {
+                Height = CardHeight + statusExtra;
                 double contentX = x + 8;
                 double iconY = top + 26;
                 double buttonsX = x + width - 18 - CardButtonWidth;
                 double readySlotX = buttonsX - 8 - 48;
-                Frame = ElementBounds.Fixed(x, top, width - 10, CardHeight);
+                Frame = ElementBounds.Fixed(x, top, width - 10, Height);
                 Title = ElementBounds.Fixed(contentX, top + 5, width - 26, 20);
                 Icon = ElementBounds.Fixed(contentX, iconY, 48, 48);
                 SecondIcon = ElementBounds.Fixed(contentX + 54, iconY, 48, 48);
@@ -222,27 +227,46 @@ namespace canjewelry.src.jewelry
                 ReadySlot = ElementBounds.Fixed(readySlotX, iconY, 48, 48);
                 Primary = ElementBounds.Fixed(buttonsX, iconY, CardButtonWidth, 22);
                 Secondary = ElementBounds.Fixed(buttonsX, iconY + 26, CardButtonWidth, 22);
-                Status = ElementBounds.Fixed(contentX, top + CardHeight - 19, width - 26, 16);
+                Status = ElementBounds.Fixed(contentX, top + CardHeight - 19, StatusWidth(width), StatusLineHeight + statusExtra);
             }
+
+            public static double StatusWidth(double width) => width - 26;
+        }
+
+        const int StatusLineHeight = 16;
+
+        /// <summary>
+        /// How far past one line the status wraps. Refusals (over budget, too heavy) run to two or
+        /// three lines; at a fixed height they spilled onto the next card.
+        /// </summary>
+        private double StatusExtraHeight(string vtml, double cardWidth)
+        {
+            if (string.IsNullOrEmpty(vtml)) return 0;
+            // Measured as plain text: the tags only colour it, the <br>s are its line breaks.
+            string plain = CANVtml.Strip(vtml.Replace("<br>", "\n"));
+            double height = capi.Gui.Text.GetMultilineTextHeight(CairoFont.WhiteDetailText(), plain,
+                GuiElement.scaled(CardLayout.StatusWidth(cardWidth))) / RuntimeEnv.GUIScale;
+            return Math.Max(0, Math.Ceiling(height) - StatusLineHeight);
         }
 
         /// <summary>
         /// One socket as a card: what sits in it, a slot for what goes in next with a line saying
         /// whether it fits and what it changes, and only the buttons that apply right now.
         /// </summary>
-        private void AddSocketCard(GuiComposer composer, ItemStack encrustable, ITreeAttribute tree, int[] tiers, int i, double top, double width)
+        /// <returns>The card's height.</returns>
+        private double AddSocketCard(GuiComposer composer, ItemStack encrustable, ITreeAttribute tree, int[] tiers, int i, double top, double width)
         {
-            var card = new CardLayout(WorkColumnX, top, width);
-            composer.AddInset(card.Frame, 2, 0.85f);
-
             ITreeAttribute socket = tree?.GetTreeAttribute("slot" + i);
-            if (socket == null) AddEmptySocketCard(composer, card, i, tiers != null && i < tiers.Length ? tiers[i] : 1);
-            else AddFilledSocketCard(composer, card, encrustable, socket, i);
+            return socket == null
+                ? AddEmptySocketCard(composer, i, tiers != null && i < tiers.Length ? tiers[i] : 1, top, width)
+                : AddFilledSocketCard(composer, encrustable, socket, i, top, width);
         }
 
         /// <summary>No socket yet: a slot for one of the tier this place takes, and the button to set it.</summary>
-        private void AddEmptySocketCard(GuiComposer composer, CardLayout card, int i, int slotTier)
+        private double AddEmptySocketCard(GuiComposer composer, int i, int slotTier, double top, double width)
         {
+            var card = new CardLayout(WorkColumnX, top, width);
+            composer.AddInset(card.Frame, 2, 0.85f);
             string tierDesc = Lang.Get("canjewelry:jewelerset-tier" + slotTier + "-desc");
             composer.AddStaticText(Lang.Get("canjewelry:jewelerset-card-empty", i + 1, slotTier, tierDesc),
                 CairoFont.WhiteSmallText(), card.Title, "cardtitle" + i);
@@ -254,34 +278,41 @@ namespace canjewelry.src.jewelry
                 CairoFont.WhiteDetailText().WithColor(GuiStyle.ColorParchment), card.Info, "cardinfo" + i);
             composer.AddSmallButton(Lang.Get("canjewelry:jewelerset-add-socket"),
                 () => { OnClickButtonAddSocket(i, i + 5); return true; }, card.Primary, EnumButtonStyle.Normal, "cardprimary" + i);
+            return card.Height;
         }
 
         /// <summary>A socket, the gem in it if any, and the gem lying ready to go in.</summary>
-        private void AddFilledSocketCard(GuiComposer composer, CardLayout card, ItemStack encrustable, ITreeAttribute socket, int i)
+        private double AddFilledSocketCard(GuiComposer composer, ItemStack encrustable, ITreeAttribute socket, int i, double top, double width)
         {
             var caratsCfg = canjewelry.config?.GemCarats;
             int socketTier = socket.GetInt(CANJWConstants.ADDED_SOCKET_TYPE);
-            ItemStack socketStack = SocketItemOfTier(socketTier);
+            bool hasGem = !string.IsNullOrEmpty(socket.GetString(CANJWConstants.GEM_TYPE_IN_SOCKET));
+            string currentBuffs = BuffsOf(socket);
+
+            // The gem waiting to go in, backed green or red; what it would do decides the card's height.
+            ItemStack readyGem = this.Inventory[i + 1].Itemstack;
+            string refusal = readyGem == null ? null : EncrustableCB.EncrustRefusal(readyGem, encrustable, socketTier, i);
+            string status = ReadyGemStatus(readyGem, refusal, hasGem, socketTier, currentBuffs, out string color);
+            string statusVtml = string.IsNullOrEmpty(status) ? null : Vtml(status);
+
+            var card = new CardLayout(WorkColumnX, top, width, StatusExtraHeight(statusVtml, width));
+            composer.AddInset(card.Frame, 2, 0.85f);
+            ItemStack socketStack = SocketItemOf(socket, socketTier);
             string capacity = caratsCfg != null && caratsCfg.CapacityByCarats
                 ? Lang.Get("canjewelry:jewelerset-card-capacity", CANGemAppraisalCB.FormatCarats(CANGemAppraisal.SocketCapacity(caratsCfg, socketTier)))
                 : "";
             composer.AddStaticText(Lang.Get("canjewelry:jewelerset-card-socket", i + 1, socketStack?.GetName() ?? "", capacity),
                 CairoFont.WhiteSmallText(), card.Title, "cardtitle" + i);
 
-            bool hasGem = !string.IsNullOrEmpty(socket.GetString(CANJWConstants.GEM_TYPE_IN_SOCKET));
             ItemStack inSocket = hasGem ? CANGemSize.BuildCutGemFromSocket(capi.World, socket) : null;
             AddDisplayItem(composer, card.Icon, socketStack, "cardsocket" + i);
             AddDisplayItem(composer, card.SecondIcon, inSocket, "cardgem" + i);
 
-            string currentBuffs = BuffsOf(socket);
             string info = inSocket != null
                 ? Lang.Get("canjewelry:jewelerset-card-gem", inSocket.GetName(), CANGemAppraisalCB.FormatCarats(GemCarats(inSocket)), currentBuffs)
                 : Lang.Get("canjewelry:jewelerset-card-no-gem");
             composer.AddRichtext(Vtml(info), CairoFont.WhiteDetailText(), card.GemInfo, "cardinfo" + i);
 
-            // The gem waiting to go in, backed green or red.
-            ItemStack readyGem = this.Inventory[i + 1].Itemstack;
-            string refusal = readyGem == null ? null : EncrustableCB.EncrustRefusal(readyGem, encrustable, socketTier, i);
             this.Inventory[i + 1].HexBackgroundColor = readyGem == null ? null : (refusal == null ? "#2FE147" : "#F03330");
             composer.AddItemSlotGrid(this.Inventory, new Action<object>(this.SendInvPacket), 1, new[] { i + 1 }, card.ReadySlot, "gemslot" + i);
 
@@ -306,12 +337,12 @@ namespace canjewelry.src.jewelry
                     card.Secondary, EnumButtonStyle.Normal, "removesocket" + i);
             }
 
-            string status = ReadyGemStatus(readyGem, refusal, hasGem, socketTier, currentBuffs, out string color);
-            if (!string.IsNullOrEmpty(status))
+            if (statusVtml != null)
             {
-                composer.AddRichtext("<font color=\"" + color + "\">" + Vtml(status) + "</font>",
+                composer.AddRichtext(CANVtml.Color(statusVtml, color),
                     CairoFont.WhiteDetailText(), card.Status, "cardstatus" + i);
             }
+            return card.Height;
         }
 
         /// <summary>What the waiting gem would do in this socket, why it cannot go in, or what to put there.</summary>
@@ -347,14 +378,21 @@ namespace canjewelry.src.jewelry
             composer.AddInteractiveElement(new gui.GuiElementItemIcon(capi, bounds, stack), key);
         }
 
-        private static string TierColor(int tier) => tier == 3 ? "#9214C9" : (tier == 2 ? "#2B3FF7" : "#2FE147");
+        private static string TierColor(int tier) => CANVtml.TierColor(tier);
 
-        private ItemStack SocketItemOfTier(int tier)
+        // The socket item that went in, as saved at insert (EncrustableCB, SOCKET_ITEM_CODE): several
+        // metals share a tier, so the tier alone showed a tin bronze socket as black bronze. Legacy
+        // sockets without the code fall back to the first item of their tier, as extraction does.
+        private ItemStack SocketItemOf(ITreeAttribute socket, int tier)
         {
-            string code = "canjewelry:cansocket-tinbronze";
-            foreach (var it in canjewelry.config.LevelOfSocketByType)
+            string code = socket.GetString(CANJWConstants.SOCKET_ITEM_CODE, "");
+            if (string.IsNullOrEmpty(code))
             {
-                if (it.Value == tier) code = it.Key;
+                code = "canjewelry:cansocket-tinbronze";
+                foreach (var it in canjewelry.config.LevelOfSocketByType)
+                {
+                    if (it.Value == tier) { code = it.Key; break; }
+                }
             }
             Item item = capi.World.GetItem(new AssetLocation(code));
             return item == null ? null : new ItemStack(item);
@@ -362,7 +400,7 @@ namespace canjewelry.src.jewelry
 
         private static float GemCarats(ItemStack gem)
             => CANGemSize.GetCutCarats(gem.Attributes.GetTreeAttribute(CANJWConstants.CUT_GEM_TREE),
-                gem.Collectible.Attributes?["canGemType"].AsInt(1) ?? 1, canjewelry.config?.GemCarats);
+                gem.Collectible.Attributes?[CANJWConstants.GEM_TIER].AsInt(1) ?? 1, canjewelry.config?.GemCarats);
 
         private static string BuffsOf(ITreeAttribute tree)
         {

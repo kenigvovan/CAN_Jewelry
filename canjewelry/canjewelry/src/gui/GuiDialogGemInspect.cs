@@ -104,8 +104,8 @@ namespace canjewelry.src.gui
                     + (shows.Length > 0 ? " — " + CANGemAppraisalCB.FormatTraits(shows) : "");
                 // One mode a line; the font has no arrow glyphs, so a bullet marks the active ones.
                 parts.Add(modes.Contains(pair.Key)
-                    ? "<font color=\"#FFE680\"><strong>• " + name + "</strong></font>"
-                    : "<font color=\"#707070\">" + name + "</font>");
+                    ? CANVtml.Color("<strong>• " + name + "</strong>", "#FFE680")
+                    : CANVtml.Color(name, "#707070"));
             }
             return Lang.Get("canjewelry:inspect-light-here", LightHere()) + "<br>" + string.Join("<br>", parts);
         }
@@ -164,28 +164,28 @@ namespace canjewelry.src.gui
             }
         }
 
-        private static string Header(string text) => "<font color=\"#E8C77A\"><strong>" + text + "</strong></font><br>";
+        private static string Header(string text) => CANVtml.Color("<strong>" + text + "</strong>", "#E8C77A") + "<br>";
 
         /// <summary>The right column: how to do it, the light, and the gem as it stands.</summary>
         private string InfoVtml()
         {
             var sb = new System.Text.StringBuilder();
 
-            sb.Append("<font color=\"#A8A8A8\"><i>").Append(Lang.Get("canjewelry:inspect-drag-hint")).Append("</i></font><br><br>");
+            sb.Append(CANVtml.Color("<i>" + Lang.Get("canjewelry:inspect-drag-hint") + "</i>", "#A8A8A8")).Append("<br><br>");
             sb.Append(Header(Lang.Get("canjewelry:inspect-section-how")));
             for (int i = 1; i <= 4; i++)
             {
-                sb.Append("<font color=\"#C8C8C8\">").Append(i).Append(". ").Append(Lang.Get("canjewelry:inspect-help-" + i)).Append("</font><br>");
+                sb.Append(CANVtml.Color(i + ". " + Lang.Get("canjewelry:inspect-help-" + i), "#C8C8C8")).Append("<br>");
             }
 
             sb.Append("<br>").Append(Header(Lang.Get("canjewelry:inspect-section-light")));
             sb.Append(ModesVtml()).Append("<br>");
-            sb.Append("<font color=\"#C8C8C8\"><i>").Append(modes.Length == 0
+            sb.Append(CANVtml.Color("<i>" + (modes.Length == 0
                 ? Lang.Get("canjewelry:inspect-mode-none")
-                : string.Join("<br>", modes.Select(m => Lang.Get("canjewelry:inspect-mode-hint-" + m)))).Append("</i></font><br>");
+                : string.Join("<br>", modes.Select(m => Lang.Get("canjewelry:inspect-mode-hint-" + m)))) + "</i>", "#C8C8C8")).Append("<br>");
 
             sb.Append("<br>").Append(Header(Lang.Get("canjewelry:inspect-section-gem")));
-            sb.Append(Lang.Get("canjewelry:inspect-clicks", "<font color=\"#FFFFFF\"><strong>" + state.Attempts + "</strong></font>")).Append("<br>");
+            sb.Append(Lang.Get("canjewelry:inspect-clicks", CANVtml.Color("<strong>" + state.Attempts + "</strong>", "#FFFFFF"))).Append("<br>");
             string[] seenTraits = CANGemAppraisalCB.ShownTraits(state.SeenTraits);
             string seen = seenTraits.Length > 0 ? CANGemAppraisalCB.FormatTraits(seenTraits) : "-";
             sb.Append(Lang.Get("canjewelry:inspect-seen", seen)).Append("<br>");
@@ -196,7 +196,7 @@ namespace canjewelry.src.gui
                 string last = state.LastResult == "miss" ? Lang.Get("canjewelry:inspect-miss")
                     : state.LastResult == "unavailable" ? Lang.Get("canjewelry:inspect-unavailable")
                     : Lang.Get("canjewelry:inspect-removed", Lang.Get("canjewelry:gem-trait-" + state.LastResult));
-                sb.Append("<font color=\"").Append(color).Append("\">").Append(last).Append("</font>");
+                sb.Append(CANVtml.Color(last, color));
             }
             return sb.ToString();
         }

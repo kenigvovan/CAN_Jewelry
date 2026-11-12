@@ -102,10 +102,12 @@ namespace canjewelry.src.be
         private ICoreClientAPI capi;
         public string stoneType = "granite";
         public string metalType = "copper";
+        // The cloth on the top; tables saved before it existed load as the green they always were.
+        public string matColor = BlockGemCuttingTable.DefaultMat;
 
         /// <summary>
-        /// The texture source for one mesh build: the block's own textures, with the stone and the
-        /// metal of this particular table pointed at the material it was built from.
+        /// The texture source for one mesh build: the block's own textures, with the stone, the
+        /// metal and the cloth of this particular table pointed at what it was built from.
         /// </summary>
         private CANTexSource TexSource()
         {
@@ -113,6 +115,7 @@ namespace canjewelry.src.be
                 "gem cutting table " + this.Block?.Code);
             source.Overrides["granite"] = new AssetLocation("game:block/stone/polishedrock/" + this.stoneType + ".png");
             source.Overrides["iron"] = new AssetLocation("game:block/metal/sheet/" + this.metalType + "1.png");
+            source.Overrides["mat"] = BlockGemCuttingTable.MatTexture(this.matColor);
             return source;
         }
 
@@ -129,7 +132,7 @@ namespace canjewelry.src.be
                 return null;
             }
 
-            string key = this.stoneType + "-" + this.metalType + "-" + (int)Math.Round(this.MeshAngle * GameMath.RAD2DEG);
+            string key = this.stoneType + "-" + this.metalType + "-" + this.matColor + "-" + (int)Math.Round(this.MeshAngle * GameMath.RAD2DEG);
             if (meshes.TryGetValue(key, out MeshData mesh)) return mesh;
 
             mesh = GenMesh(this.Api as ICoreClientAPI, null, tesselator, TexSource());
@@ -462,6 +465,7 @@ namespace canjewelry.src.be
             {
                 this.stoneType = byItemStack.Attributes.GetString("stone", "granite");
                 this.metalType = byItemStack.Attributes.GetString("metal", "copper");
+                this.matColor = byItemStack.Attributes.GetString(BlockGemCuttingTable.MatAttr, BlockGemCuttingTable.DefaultMat);
             }
             base.OnBlockPlaced(byItemStack);
             if (this.Api.Side == EnumAppSide.Client)
@@ -769,146 +773,6 @@ namespace canjewelry.src.be
         }
 
 
-        internal string PrintDebugText()
-        {
-            GemCuttingRecipe recipe = SelectedRecipe;
-
-
-            //EnumHelveWorkableMode? mode = (workItemStack?.Collectible as IGemCuttingWorkable)?.GetHelveWorkableMode(workItemStack, this);
-
-            StringBuilder sb = new StringBuilder();
-            sb.AppendLine("Workitem: " + workItemStack);
-            sb.AppendLine("Recipe: " + recipe?.Name);
-            sb.AppendLine("Matches recipe: " + MatchesRecipe());
-            //sb.AppendLine("Helve Workable: " + mode);
-
-            return sb.ToString();
-        }
-
-        public virtual void OnHelveHammerHit()
-        {
-            if (workItemStack == null || !CanWorkCurrent) return;
-
-            GemCuttingRecipe recipe = SelectedRecipe;
-            if (recipe == null)
-            {
-                return;
-            }
-
-            //var mode = (workItemStack.Collectible as IGemCuttingWorkable).GetHelveWorkableMode(workItemStack, this);
-            //if (mode == EnumHelveWorkableMode.NotWorkable) return;
-
-            rotation = 0;
-            int ymax = recipe.QuantityLayers;
-            Vec3i usableMetalVoxel;
-            /*if (mode == EnumHelveWorkableMode.TestSufficientVoxelsWorkable)
-            {
-                usableMetalVoxel = findFreeMetalVoxel();
-
-                for (int x = 0; x < 16; x++)
-                {
-                    for (int z = 0; z < 16; z++)
-                    {
-                        for (int y = 0; y < 6; y++)
-                        {
-                            bool requireMetalHere = y >= ymax ? false : recipe.Voxels[x, y, z];
-
-                            EnumVoxelMaterial mat = (EnumVoxelMaterial)Voxels[x, y, z];
-
-                            if (mat == EnumVoxelMaterial.Slag)
-                            {
-                                Voxels[x, y, z] = (byte)EnumVoxelMaterial.Empty;
-                                onHelveHitSuccess(mat, null, x, y, z);
-                                return;
-                            }
-
-                            if (requireMetalHere && usableMetalVoxel != null && mat == EnumVoxelMaterial.Empty)
-                            {
-                                Voxels[x, y, z] = (byte)EnumVoxelMaterial.Metal;
-                                Voxels[usableMetalVoxel.X, usableMetalVoxel.Y, usableMetalVoxel.Z] = (byte)EnumVoxelMaterial.Empty;
-
-                                onHelveHitSuccess(mat, usableMetalVoxel, x, y, z);
-                                return;
-                            }
-                        }
-                    }
-                }
-
-                if (usableMetalVoxel != null)
-                {
-                    Voxels[usableMetalVoxel.X, usableMetalVoxel.Y, usableMetalVoxel.Z] = (byte)EnumVoxelMaterial.Empty;
-                    onHelveHitSuccess(EnumVoxelMaterial.Metal, null, usableMetalVoxel.X, usableMetalVoxel.Y, usableMetalVoxel.Z);
-                    return;
-                }
-            }*/
-            //else
-            {
-
-                for (int y = 13; y >= 0; y--)
-                {
-                    for (int z = 0; z < 16; z++)
-                    {
-                        for (int x = 0; x < 16; x++)
-                        {
-                            bool requireMetalHere = y >= ymax ? false : recipe.Voxels[x, y, z];
-
-                            EnumVoxelMaterial mat = (EnumVoxelMaterial)Voxels[x, y, z];
-
-                            if (requireMetalHere && mat == EnumVoxelMaterial.Metal) continue;
-                            if (!requireMetalHere && mat == EnumVoxelMaterial.Empty) continue;
-
-                            if (requireMetalHere && mat == EnumVoxelMaterial.Empty)
-                            {
-                                Voxels[x, y, z] = (byte)EnumVoxelMaterial.Metal;
-                            }
-                            else
-                            {
-                                Voxels[x, y, z] = (byte)EnumVoxelMaterial.Empty;
-                            }
-
-                            onHelveHitSuccess(mat == EnumVoxelMaterial.Empty ? EnumVoxelMaterial.Metal : mat, null, x, y, z);
-
-                            return;
-                        }
-                    }
-                }
-            }
-        }
-
-        void onHelveHitSuccess(EnumVoxelMaterial mat, Vec3i usableMetalVoxel, int x, int y, int z)
-        {
-            if (Api.World.Side == EnumAppSide.Client)
-            {
-                //spawnParticles(new Vec3i(x, y, z), mat == EnumVoxelMaterial.Empty ? EnumVoxelMaterial.Metal : mat, null);
-                if (usableMetalVoxel != null) spawnParticles(usableMetalVoxel, EnumVoxelMaterial.Metal, null);
-            }
-
-            RegenMeshAndSelectionBoxes();
-            CheckIfFinished(null);
-        }
-
-        private Vec3i findFreeMetalVoxel()
-        {
-            GemCuttingRecipe recipe = SelectedRecipe;
-
-            int ymax = recipe.QuantityLayers;
-
-            for (int y = 13; y >= 0; y--)
-            {
-                for (int z = 0; z < 14; z++)
-                {
-                    for (int x = 0; x < 16; x++)
-                    {
-                        bool requireMetalHere = y >= ymax ? false : recipe.Voxels[x, y, z];
-                        EnumVoxelMaterial mat = (EnumVoxelMaterial)Voxels[x, y, z];
-
-                        if (!requireMetalHere && mat == EnumVoxelMaterial.Metal) return new Vec3i(x, y, z);
-                    }
-                }
-            }
-
-            return null;
-        }       
         public virtual void CheckIfFinished(IPlayer byPlayer)
         {
             if (SelectedRecipe == null) return;
@@ -1012,14 +876,8 @@ namespace canjewelry.src.be
                 dsc.AppendLine(Lang.Get("canjewelry:cut-forecast-mistakes", mistakes, (int)Math.Round((1 - kept) * 100)));
             }
 
-            if (CANCarving.IsCarving(workItemStack))
-            {
-                float formBudget = recipe.Output.ResolvedItemstack?.Attributes.GetFloat(CANJWConstants.CARVE_BUDGET, 1f) ?? 1f;
-                float budget = CANCarving.Budget(formBudget, workItemStack, kept, cfg.Step);
-                float rough = CANCarving.Budget(formBudget, workItemStack, canjewelry.config.Carving.RoughCarveMult, cfg.Step);
-                dsc.AppendLine(Lang.Get("canjewelry:carve-forecast-budget", CANGemAppraisalCB.FormatCarats(budget), CANGemAppraisalCB.FormatCarats(rough)));
-                return;
-            }
+            // A carved piece has no carat budget of its own any more: nothing to forecast.
+            if (CANCarving.IsCarving(workItemStack)) return;
 
             AppendRecipeForecast(dsc, recipe, workItemStack.Attributes, workItemStack.Attributes.GetString(CANJWConstants.GEM_TYPE_IN_SOCKET), kept);
         }
@@ -1093,7 +951,7 @@ namespace canjewelry.src.be
             canjewelry.Instance?.FireCutYield(ev);
             carats = Math.Max(cfg.Step, CANGemAppraisal.RoundCarats(
                 rough * Math.Clamp(ev.Yield, 0f, 1f) * CANGemAppraisal.TraitYieldMult(cfg, traits), cfg.Step));
-            int size = outstack.Collectible.Attributes?["canGemType"].AsInt(1) ?? 1;
+            int size = outstack.Collectible.Attributes?[CANJWConstants.GEM_TIER].AsInt(1) ?? 1;
 
             if (cfg.ScalesByCarats && !cfg.KeepRecipeBucket)
             {
@@ -1329,221 +1187,6 @@ namespace canjewelry.src.be
                 && recipe[x, y, z];
         }
 
-        public virtual void OnUpset(Vec3i voxelPos, BlockFacing towardsFace)
-        {
-            // Can only move metal
-            if (Voxels[voxelPos.X, voxelPos.Y, voxelPos.Z] != (byte)EnumVoxelMaterial.Metal) return;
-            // Can't move if metal is above
-            if (voxelPos.Y < 5 && Voxels[voxelPos.X, voxelPos.Y + 1, voxelPos.Z] != (byte)EnumVoxelMaterial.Empty) return;
-
-            Vec3i npos = voxelPos.Clone().Add(towardsFace);
-            Vec3i opFaceDir = towardsFace.Opposite.Normali;
-
-            if (npos.X < 0 || npos.X >= 16 || npos.Y < 0 || npos.Y >= 6 || npos.Z < 0 || npos.Z >= 16) return;
-
-            if (voxelPos.Y > 0)
-            {
-                if (Voxels[npos.X, npos.Y, npos.Z] == (byte)EnumVoxelMaterial.Empty && Voxels[npos.X, npos.Y - 1, npos.Z] != (byte)EnumVoxelMaterial.Empty)
-                {
-                    if (npos.X < 0 || npos.X >= 16 || npos.Y < 0 || npos.Y >= 6 || npos.Z < 0 || npos.Z >= 16) return;
-
-                    Voxels[npos.X, npos.Y, npos.Z] = (byte)EnumVoxelMaterial.Metal;
-                    Voxels[voxelPos.X, voxelPos.Y, voxelPos.Z] = 0;
-                    return;
-                }
-                else
-                {
-                    npos.Y++;
-
-                    if (voxelPos.X + opFaceDir.X < 0 || voxelPos.X + opFaceDir.X >= 16 || voxelPos.Z + opFaceDir.Z < 0 || voxelPos.Z + opFaceDir.Z >= 16) return;
-
-                    if (npos.Y < 6 && Voxels[npos.X, npos.Y, npos.Z] == (byte)EnumVoxelMaterial.Empty && Voxels[npos.X, npos.Y - 1, npos.Z] != (byte)EnumVoxelMaterial.Empty && Voxels[voxelPos.X + opFaceDir.X, voxelPos.Y, voxelPos.Z + opFaceDir.Z] == (byte)EnumVoxelMaterial.Empty)
-                    {
-                        Voxels[npos.X, npos.Y, npos.Z] = (byte)EnumVoxelMaterial.Metal;
-                        Voxels[voxelPos.X, voxelPos.Y, voxelPos.Z] = (byte)EnumVoxelMaterial.Empty;
-                        return;
-                    }
-
-                    if (!moveVoxelDownwards(voxelPos.Clone(), towardsFace, 1))
-                    {
-                        moveVoxelDownwards(voxelPos.Clone(), towardsFace, 2);
-                    }
-                }
-                return;
-            }
-
-
-            npos.Y++;
-
-            if (npos.X < 0 || npos.X >= 16 || npos.Y < 0 || npos.Y >= 6 || npos.Z < 0 || npos.Z >= 16) return;
-            if (voxelPos.X + opFaceDir.X < 0 || voxelPos.X + opFaceDir.X >= 16 || voxelPos.Z + opFaceDir.Z < 0 || voxelPos.Z + opFaceDir.Z >= 16) return;
-
-            if (npos.Y < 6 && Voxels[npos.X, npos.Y, npos.Z] == (byte)EnumVoxelMaterial.Empty && Voxels[npos.X, npos.Y - 1, npos.Z] != (byte)EnumVoxelMaterial.Empty && Voxels[voxelPos.X + opFaceDir.X, voxelPos.Y, voxelPos.Z + opFaceDir.Z] == (byte)EnumVoxelMaterial.Empty)
-            {
-                Voxels[npos.X, npos.Y, npos.Z] = (byte)EnumVoxelMaterial.Metal;
-                Voxels[voxelPos.X, voxelPos.Y, voxelPos.Z] = (byte)EnumVoxelMaterial.Empty;
-                return;
-            }
-
-        }
-
-        private Vec3i getClosestBfs(Vec3i voxelPos, BlockFacing towardsFace, int maxDist)
-        {
-            Queue<Vec3i> nodesToVisit = new Queue<Vec3i>();
-            HashSet<Vec3i> nodesVisited = new HashSet<Vec3i>();
-
-            nodesToVisit.Enqueue(voxelPos);
-
-            while (nodesToVisit.Count > 0)
-            {
-                Vec3i node = nodesToVisit.Dequeue();
-
-                for (int i = 0; i < BlockFacing.HORIZONTALS.Length; i++)
-                {
-                    BlockFacing face = BlockFacing.HORIZONTALS[i];
-                    Vec3i nnode = node.Clone().Add(face);
-
-                    if (nnode.X < 0 || nnode.X >= 16 || nnode.Y < 0 || nnode.Y >= 6 || nnode.Z < 0 || nnode.Z >= 16) continue;
-                    if (nodesVisited.Contains(nnode)) continue;
-                    nodesVisited.Add(nnode);
-
-                    double x = nnode.X - voxelPos.X;
-                    double z = nnode.Z - voxelPos.Z;
-                    double len = GameMath.Sqrt(x * x + z * z);
-
-                    if (len > maxDist) continue;
-
-                    x /= len;
-                    z /= len;
-
-                    if (towardsFace == null || Math.Abs((float)Math.Acos(towardsFace.Normalf.X * x + towardsFace.Normalf.Z * z)) < 25 * GameMath.DEG2RAD)
-                    {
-                        if (Voxels[nnode.X, nnode.Y, nnode.Z] == (byte)EnumVoxelMaterial.Empty)
-                        {
-                            return nnode;
-                        }
-                    }
-
-                    if (Voxels[nnode.X, nnode.Y, nnode.Z] == (byte)EnumVoxelMaterial.Metal)
-                    {
-                        nodesToVisit.Enqueue(nnode);
-                    }
-                }
-            }
-
-            return null;
-        }
-
-        public virtual void OnHit(Vec3i voxelPos)
-        {
-            if (Voxels[voxelPos.X, voxelPos.Y, voxelPos.Z] != (byte)EnumVoxelMaterial.Metal) return;
-
-            if (voxelPos.Y > 0)
-            {
-                int voxelsMoved = 0;
-
-                for (int dx = -1; dx <= 1; dx++)
-                {
-                    for (int dz = -1; dz <= 1; dz++)
-                    {
-                        if (dx == 0 && dz == 0) continue;
-                        if (voxelPos.X + dx < 0 || voxelPos.X + dx >= 16 || voxelPos.Z + dz < 0 || voxelPos.Z + dz >= 16) continue;
-
-                        if (Voxels[voxelPos.X + dx, voxelPos.Y, voxelPos.Z + dz] == (byte)EnumVoxelMaterial.Metal)
-                        {
-                            voxelsMoved += moveVoxelDownwards(voxelPos.Clone().Add(dx, 0, dz), null, 1) ? 1 : 0;
-                        }
-                    }
-                }
-
-                if (Voxels[voxelPos.X, voxelPos.Y, voxelPos.Z] == (byte)EnumVoxelMaterial.Metal)
-                {
-                    voxelsMoved += moveVoxelDownwards(voxelPos.Clone(), null, 1) ? 1 : 0;
-                }
-
-
-                if (voxelsMoved == 0)
-                {
-                    Vec3i emptySpot = null;
-
-                    for (int dx = -1; dx <= 1; dx++)
-                    {
-                        for (int dz = -1; dz <= 1; dz++)
-                        {
-                            if (dx == 0 && dz == 0) continue;
-                            if (voxelPos.X + 2 * dx < 0 || voxelPos.X + 2 * dx >= 16 || voxelPos.Z + 2 * dz < 0 || voxelPos.Z + 2 * dz >= 16) continue;
-
-                            bool spotEmpty = Voxels[voxelPos.X + 2 * dx, voxelPos.Y, voxelPos.Z + 2 * dz] == (byte)EnumVoxelMaterial.Empty;
-
-                            if (Voxels[voxelPos.X + dx, voxelPos.Y, voxelPos.Z + dz] == (byte)EnumVoxelMaterial.Metal && spotEmpty)
-                            {
-                                Voxels[voxelPos.X + dx, voxelPos.Y, voxelPos.Z + dz] = (byte)EnumVoxelMaterial.Empty;
-
-                                if (Voxels[voxelPos.X + 2 * dx, voxelPos.Y - 1, voxelPos.Z + 2 * dz] == (byte)EnumVoxelMaterial.Empty)
-                                {
-                                    Voxels[voxelPos.X + 2 * dx, voxelPos.Y - 1, voxelPos.Z + 2 * dz] = (byte)EnumVoxelMaterial.Metal;
-                                }
-                                else
-                                {
-                                    Voxels[voxelPos.X + 2 * dx, voxelPos.Y, voxelPos.Z + 2 * dz] = (byte)EnumVoxelMaterial.Metal;
-                                }
-
-                            }
-                            else
-                            {
-                                if (spotEmpty) emptySpot = voxelPos.Clone().Add(dx, 0, dz);
-                            }
-                        }
-                    }
-
-                    if (emptySpot != null && Voxels[voxelPos.X, voxelPos.Y, voxelPos.Z] == (byte)EnumVoxelMaterial.Metal)
-                    {
-                        Voxels[voxelPos.X, voxelPos.Y, voxelPos.Z] = (byte)EnumVoxelMaterial.Empty;
-
-                        if (Voxels[emptySpot.X, emptySpot.Y - 1, emptySpot.Z] == (byte)EnumVoxelMaterial.Empty)
-                        {
-                            Voxels[emptySpot.X, emptySpot.Y - 1, emptySpot.Z] = (byte)EnumVoxelMaterial.Metal;
-                        }
-                        else
-                        {
-                            Voxels[emptySpot.X, emptySpot.Y, emptySpot.Z] = (byte)EnumVoxelMaterial.Metal;
-                        }
-
-
-                    }
-                }
-            }
-        }
-
-
-        bool moveVoxelDownwards(Vec3i voxelPos, BlockFacing towardsFace, int maxDist)
-        {
-            int origy = voxelPos.Y;
-
-            while (voxelPos.Y > 0)
-            {
-                voxelPos.Y--;
-
-                Vec3i spos = getClosestBfs(voxelPos, towardsFace, maxDist);
-                if (spos == null) continue;
-
-                Voxels[voxelPos.X, origy, voxelPos.Z] = (byte)EnumVoxelMaterial.Empty;
-
-                for (int y = 0; y <= spos.Y; y++)
-                {
-                    if (Voxels[spos.X, y, spos.Z] == (byte)EnumVoxelMaterial.Empty)
-                    {
-                        Voxels[spos.X, y, spos.Z] = (byte)EnumVoxelMaterial.Metal;
-                        return true;
-                    }
-                }
-
-                return true;
-            }
-
-            return false;
-        }
-
         void RegenMeshAndSelectionBoxes()
         {
             if (workitemRenderer != null)
@@ -1601,9 +1244,11 @@ namespace canjewelry.src.be
             returnOnCancelStack = tree.GetItemstack("returnOnCancelStack");
             string oldStone = this.stoneType;
             string oldMetal = this.metalType;
+            string oldMat = this.matColor;
             float oldAngle = this.MeshAngle;
             this.stoneType = tree.GetString("stoneType", "granite");
             this.metalType = tree.GetString("metalType", "copper");
+            this.matColor = tree.GetString("matColor", BlockGemCuttingTable.DefaultMat);
             this.MeshAngle = tree.GetFloat("meshAngle", this.MeshAngle);
 
             if (Api != null)
@@ -1617,7 +1262,8 @@ namespace canjewelry.src.be
             // A client BE can be initialized before its data arrives (placed by another player,
             // landed after falling), and Initialize then built the granite/copper default mesh.
             if (Api is ICoreClientAPI clientApi
-                && (currentMesh == null || oldStone != this.stoneType || oldMetal != this.metalType || oldAngle != this.MeshAngle))
+                && (currentMesh == null || oldStone != this.stoneType || oldMetal != this.metalType
+                    || oldMat != this.matColor || oldAngle != this.MeshAngle))
             {
                 this.currentMesh = this.getMesh(clientApi.Tesselator);
                 clientApi.World.BlockAccessor.MarkBlockDirty(Pos);
@@ -1634,6 +1280,7 @@ namespace canjewelry.src.be
             tree.SetItemstack("returnOnCancelStack", returnOnCancelStack);
             tree.SetString("stoneType", this.stoneType);
             tree.SetString("metalType", this.metalType);
+            tree.SetString("matColor", this.matColor);
             tree.SetFloat("meshAngle", this.MeshAngle);
         }
 
@@ -1798,9 +1445,7 @@ namespace canjewelry.src.be
             }
             if (CANCarving.IsCarvable(ingredient.Collectible))
             {
-                float formBudget = recipe.Output.ResolvedItemstack?.Attributes.GetFloat(CANJWConstants.CARVE_BUDGET, 1f) ?? 1f;
-                float best = CANGemAppraisal.RoundCarats(formBudget * CANCarving.CeilingOf(ingredient.Collectible), canjewelry.config.GemCarats.Step);
-                return Lang.Get("canjewelry:carve-recipe-desc", CANGemAppraisalCB.FormatCarats(best));
+                return Lang.Get("canjewelry:carve-recipe-desc");
             }
             var sb = new StringBuilder();
             AppendRecipeForecast(sb, recipe, ingredient.Attributes, gemType, 1f);

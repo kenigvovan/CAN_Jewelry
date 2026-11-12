@@ -294,7 +294,7 @@ namespace canjewelry.src
 
             if (buffs_to_show_gui.Count == 0)
             {
-                buffs_to_show_gui = new HashSet<string> { "walkspeed", "miningSpeedMul", "maxhealthExtraPoints", "meleeWeaponsDamage", "hungerrate", "wildCropDropRate", "wildCropDropRate",
+                buffs_to_show_gui = new HashSet<string> { "walkspeed", "miningSpeedMul", "maxhealthExtraPoints", "meleeWeaponsDamage", "hungerrate", "wildCropDropRate",
                 "armorDurabilityLoss", "oreDropRate",  "healingeffectivness", "rangedWeaponsDamage", "animalLootDropRate", "vesselContentsDropRate", "bowDrawingStrength", "animalSeekingRange",
                 "armorWalkSpeedAffectedness", "rangedWeaponsSpeed", "mechanicalsDamage", "rangedWeaponsAcc"};
             }
@@ -303,6 +303,8 @@ namespace canjewelry.src
 
             if (!onlyEmptyStructs || PossibleGemBuffs.Count == 0) FillPossibleGemBuffs();
             if (!onlyEmptyStructs || BuffAttributesDict.Count == 0) FillBuffAttributes();
+            // A full reset still replaces the cuts; FillMiscDefaults below refills them.
+            if (!onlyEmptyStructs) CuttingAttributesDict = new Dictionary<string, CuttingAttributes>();
 
             // Unconditional: everything in there guards itself, and it is what an existing config
             // has to be able to pick up on an update.
@@ -1878,14 +1880,6 @@ namespace canjewelry.src
                     },
                     new HashSet<string>{ "walkspeed", "miningSpeedMul" })},
             };
-
-            CuttingAttributesDict = new Dictionary<string, CuttingAttributes>
-            {
-                { "round",    new CuttingAttributes(new float[] { 1, 1.33f, 1.65f }) },
-                { "baguette", new CuttingAttributes(new float[] { 1, 1.33f, 1.5f }) },
-                { "pear",     new CuttingAttributes(new float[] { 1.7f, 1.05f, 1.05f }) },
-            };
-
         }
 
         /// <summary>
@@ -1900,6 +1894,12 @@ namespace canjewelry.src
             // Light shades: the tooltip is dark, and plain blue on it could not be read.
             if (socketTiersColorsWords.Length == 0) socketTiersColorsWords = new string[] { "lightgreen", "lightskyblue", "plum" };
             if (socketTiersColors.Length == 0)      socketTiersColors      = new string[] { "90EE90", "87CEFA", "DDA0DD" };
+
+            // Missing cuts only, so the admin's multipliers are kept.
+            CuttingAttributesDict ??= new Dictionary<string, CuttingAttributes>();
+            CuttingAttributesDict.TryAdd("round",    new CuttingAttributes(new float[] { 1, 1.33f, 1.65f }));
+            CuttingAttributesDict.TryAdd("baguette", new CuttingAttributes(new float[] { 1, 1.33f, 1.5f }));
+            CuttingAttributesDict.TryAdd("pear",     new CuttingAttributes(new float[] { 1.7f, 1.05f, 1.05f }));
 
             if (TemporalGraspBlockList.Count == 0)
                 TemporalGraspBlockList = new HashSet<string> { "game:soil-*", "game:rawclay-blue-*", "game:forestfloor-*",

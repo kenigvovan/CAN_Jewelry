@@ -15,7 +15,6 @@ namespace canjewelry.src.utils
     // DropModbyStat = "canjewelrygemsdroprate".
     public class DropInfoConverter : JsonConverter<Config.DropInfo>
     {
-        private const char COMPACT_SEPARATOR = ' ';
         public const string DEFAULT_DROP_MOD_STAT = "canjewelrygemsdroprate";
 
         public override void WriteJson(JsonWriter writer, Config.DropInfo value, JsonSerializer serializer)
@@ -45,10 +44,9 @@ namespace canjewelry.src.utils
             if (!value.LastDrop) return false;
             if (!string.IsNullOrEmpty(value.attributes)) return false;
             if (value.DropModbyStat != DEFAULT_DROP_MOD_STAT) return false;
-            // A code with whitespace could not be split back apart.
-            if (value.NameCollectable.IndexOf(COMPACT_SEPARATOR) >= 0) return false;
+            if (!CompactCodeChance.CanWrite(value.NameCollectable)) return false;
 
-            writer.WriteValue(value.NameCollectable + COMPACT_SEPARATOR + value.avg.ToString("R", CultureInfo.InvariantCulture));
+            writer.WriteValue(CompactCodeChance.Format(value.NameCollectable, value.avg.ToString("R", CultureInfo.InvariantCulture)));
             return true;
         }
 
@@ -81,31 +79,13 @@ namespace canjewelry.src.utils
         /// <summary>Parses the "code chance" short form, e.g. "canjewelry:gem-rough-chipped-malachite 0.005".</summary>
         private static Config.DropInfo ReadCompact(string raw)
         {
-            string text = raw?.Trim();
-            if (string.IsNullOrEmpty(text)) throw new JsonException("[canjewelry] empty gem drop entry");
-
-            int split = text.LastIndexOf(COMPACT_SEPARATOR);
-            if (split <= 0 || split == text.Length - 1)
-            {
-                throw new JsonException(string.Format(
-                    "[canjewelry] gem drop \"{0}\" is not in the \"code chance\" form, e.g. \"canjewelry:gem-rough-chipped-malachite 0.005\"", raw));
-            }
-
-            string code = text.Substring(0, split).TrimEnd();
-            string chanceText = text.Substring(split + 1).TrimStart();
-            if (!float.TryParse(chanceText, NumberStyles.Float, CultureInfo.InvariantCulture, out float chance))
-            {
-                throw new JsonException(string.Format(
-                    "[canjewelry] gem drop \"{0}\" has an unparseable chance \"{1}\"", raw, chanceText));
-            }
-
+            CompactCodeChance.Parse(raw, "gem drop", "canjewelry:gem-rough-chipped-malachite 0.005", out string code, out float chance);
             return new Config.DropInfo(EnumItemClass.Item, code, chance, 0f, true, DEFAULT_DROP_MOD_STAT);
         }
 
         private static float ReadFloat(JToken token) =>
             token == null || token.Type == JTokenType.Null ? 0f : (float)token;
 
-        private static JToken CI(JObject o, string key) =>
-            o.GetValue(key, StringComparison.OrdinalIgnoreCase);
+        private static JToken CI(JObject o, string key) => CompactCodeChance.CI(o, key);
     }
 }

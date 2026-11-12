@@ -541,6 +541,17 @@ namespace canjewelry.src
                 // first and keep the previous config if anything goes wrong.
                 try
                 {
+                    // Single player: the server in this process already holds the very config it
+                    // sent, in the same static. Swapping in a copy would swap it under the server
+                    // too. Items are per side, so the client still applies the rules to its own.
+                    if (sapi != null && config != null)
+                    {
+                        AddBehaviorAndSocketNumber(capi);
+                        OnConfigReplaced();
+                        harmony.harmPatch.ApplyAdditionalJewelryTabVisibility();
+                        return;
+                    }
+
                     Config received = JsonConvert.DeserializeObject<Config>(packet.CompressedConfig);
                     if (received == null)
                     {
@@ -565,7 +576,7 @@ namespace canjewelry.src
             });
 
             //Set colors of processed gems on jewel grinder
-            Item[] arrayResult = api.World.SearchItems(new AssetLocation("canjewelry:gem-cut-*"));
+            Item[] arrayResult = api.World.SearchItems(new AssetLocation(CANJWConstants.CUT_GEMS_WILDCARD));
             foreach(var gem in arrayResult)
             {
                 string gemType = CANGemSize.GemTypeOf(gem);
@@ -575,7 +586,7 @@ namespace canjewelry.src
                     BEJewelGrinder.gemTypeToColor[gemType] = color;
                 }
             }
-            ClientMain.ClassRegistry.RegisterInventoryClass("additionaljewelrycharacter", typeof(InventoryCharacterAdditionalJewelry));
+            ClientMain.ClassRegistry.RegisterInventoryClass(AdditionalJewelryInventory, typeof(InventoryCharacterAdditionalJewelry));
             onClientPlayerJoin = byPlayer =>
             {
                 if (byPlayer == null || capi?.World?.Player == null || byPlayer != capi.World.Player) return;
@@ -651,15 +662,27 @@ namespace canjewelry.src
         {
             base.AssetsFinalize(api);
             CANGemCuttableCB.AttachToRoughGems(api);
-            foreach (CollectibleObject obj in api.World.Collectibles)
+
+            var prepared = new List<RestrictionsPatches.Prepared>(restrictions.Count);
+            foreach (var restriction in restrictions)
             {
-                foreach (var restriction in restrictions)
+                transformations.TryGetValue(restriction.Key, out var transformation);
+                var p = RestrictionsPatches.Prepare(restriction, transformation);
+                if (p != null) prepared.Add(p);
+            }
+            if (prepared.Count > 0)
+            {
+                foreach (CollectibleObject obj in api.World.Collectibles)
                 {
-                    transformations.TryGetValue(restriction.Key, out var transformation);
-                    RestrictionsPatches.PatchCollectibleWhitelist(obj, restriction, transformation);
+                    if (obj?.Code == null) continue;
+                    string code = obj.Code.ToString();
+                    foreach (var p in prepared)
+                    {
+                        RestrictionsPatches.PatchCollectibleWhitelist(obj, code, p);
+                    }
                 }
             }
-            Item[] cut_gems_items = api.World.SearchItems(new AssetLocation("canjewelry:gem-cut-*"));
+            Item[] cut_gems_items = api.World.SearchItems(new AssetLocation(CANJWConstants.CUT_GEMS_WILDCARD));
             gems_textures = new();
             gems_textures_pngs = new();
             foreach (var gem in cut_gems_items)
@@ -744,7 +767,9 @@ namespace canjewelry.src
         public void AddCustomIcons()
         {
             List<string> iconList = new List<string> { "nose-side", "drop-earrings", "eye-left", "eye-right", "nose",
-            "earrings-right", "earrings-left", "palm-right", "palm-left"};
+            "earrings-right", "earrings-left", "palm-right", "palm-left",
+            "forehead", "waist", "ankle-left", "ankle-right",
+            "hair", "arm-left", "arm-right", "wrist-left", "wrist-right", "foot-left", "foot-right"};
             foreach (var icon in iconList)
             {
                 capi.Gui.Icons.CustomIcons["canjewelry:" + icon] = delegate (Context ctx, int x, int y, float w, float h, double[] rgba)
@@ -896,7 +921,7 @@ namespace canjewelry.src
                     block.Drops = block.Drops.Append(blockDropsToAdd.ToArray());
                 }
             }
-            ServerMain.ClassRegistry.RegisterInventoryClass("additionaljewelrycharacter", typeof(InventoryCharacterAdditionalJewelry));
+            ServerMain.ClassRegistry.RegisterInventoryClass(AdditionalJewelryInventory, typeof(InventoryCharacterAdditionalJewelry));
         }
         public void OnPlayerNowPlaying(IServerPlayer byPlayer)
         {
@@ -945,7 +970,7 @@ namespace canjewelry.src
             // outlives this mod's assembly. Undo the StartPre append, otherwise a stale
             // "additionaljewelrycharacter" entry remains after the mod is unloaded and the next
             // world load crashes trying to instantiate an inventory class that is no longer registered.
-            PlayerInventoryManager.defaultInventories = PlayerInventoryManager.defaultInventories.Remove("additionaljewelrycharacter");
+            PlayerInventoryManager.defaultInventories = PlayerInventoryManager.defaultInventories.Remove(AdditionalJewelryInventory);
             // Unpatching goes by patch id, not by the instance that applied it, so a fresh Harmony
             // undoes our patches whatever the field happens to hold - and it holds whichever of the
             // three instances was created last, since the side patchers overwrite it through a ref
@@ -976,6 +1001,15 @@ namespace canjewelry.src
                 dropGemMeshes = null;
                 onClientPlayerJoin = null;
 
+                // Disposed, not closed: closing the inspection would send a packet on the way out.
+                gemInspectDialog?.Dispose();
+                gemInspectDialog = null;
+                cuttingSettingsDialog?.Dispose();
+                cuttingSettingsDialog = null;
+                adminConfigDialog?.Dispose();
+                adminConfigDialog = null;
+                harmPatch.ForgetCharacterDialog();
+
                 capi = null;
                 clientChannel = null;
             }
@@ -985,6 +1019,7 @@ namespace canjewelry.src
                 {
                     sapi.Event.PlayerNowPlaying -= OnPlayerNowPlaying;
                     if (onPlayerDisconnect != null) sapi.Event.PlayerDisconnect -= onPlayerDisconnect;
+                    sapi.Event.PlayerDisconnect -= CANGemInspectionServer.Finish;
                 }
                 onPlayerDisconnect = null;
 
@@ -1015,6 +1050,7 @@ namespace canjewelry.src
                 gems_textures_pngs = null;
                 BEJewelGrinder.gemTypeToColor?.Clear();
                 CANItemWearable.NotVisTexture = null;
+                CANGemCuttableCB.aapi = null;
                 // gemCuttingRecipes is filled and owned by GemCuttingRecipeSystem, and every reader
                 // of it dereferences it without a null check. It used to be nulled here, which left
                 // the other mod system holding a field this one had emptied.
@@ -1043,21 +1079,27 @@ namespace canjewelry.src
             // server's config arrives.
             EncrustableCB.ClearVariantTiersCache();
 
+            // Built once per call: every rule below used to walk all items through SearchItems.
+            var index = new CANItemIndex(api.World.Items);
+
             // Later wins: other mods' JSON, then the registry, then the config.
             ApplyJsonDeclaredSockets(api);
-            ApplyRegisteredSockets(api);
-            ApplySimpleJewelry(api);
-            ApplyGemBehaviors(api);
-            ApplyCustomVariants(api);
+            ApplyRegisteredSockets(api, index);
+            ApplySimpleJewelry(api, index);
+            ApplyGemBehaviors(index);
+            ApplyCustomVariants(index);
             ApplyTemporalGrasp(api);
-            ApplySocketLevels(api);
+            ApplySocketLevels(api, index);
+        }
+
+        private static void EnsureEncrustable(Item item)
+        {
+            if (!item.HasBehavior<EncrustableCB>())
+                item.CollectibleBehaviors = item.CollectibleBehaviors.Append(new EncrustableCB(item));
         }
 
         private void ApplyJsonDeclaredSockets(ICoreAPI api)
         {
-            int declared = 0;
-            // TEMP debug: which items declare sockets in their own JSON.
-            var declaredCodes = new List<string>();
             foreach (Item item in api.World.Items)
             {
                 if (item?.Code == null || item.Attributes == null) continue;
@@ -1065,56 +1107,47 @@ namespace canjewelry.src
                 bool hasTiers = item.Attributes.KeyExists(CANJWConstants.SOCKETS_TIERS_STRING);
                 if (!hasTiers && !item.Attributes.KeyExists(CANJWConstants.CAN_CUSTOM_VARIANTS)) continue;
 
-                if (!item.HasBehavior<EncrustableCB>())
-                    item.CollectibleBehaviors = item.CollectibleBehaviors.Append(new EncrustableCB(item));
+                EnsureEncrustable(item);
 
                 if (hasTiers && !item.Attributes.KeyExists(CANJWConstants.SOCKETS_NUMBER_STRING))
                 {
                     int[] tiers = item.Attributes[CANJWConstants.SOCKETS_TIERS_STRING].AsArray<int>(null);
                     item.Attributes.Token[CANJWConstants.SOCKETS_NUMBER_STRING] = tiers?.Length ?? 0;
                 }
-                declared++;
-                if (declaredCodes.Count < 10) declaredCodes.Add(item.Code.ToString());
             }
-
-            api.Logger.Notification("[canjewelry] DEBUG {0}: {1} items declare sockets in JSON: {2}",
-                api.Side, declared, string.Join(", ", declaredCodes));
-            Item hoe = api.World.GetItem(new AssetLocation("game:hoe-iron"));
-            api.Logger.Notification("[canjewelry] DEBUG {0}: game:hoe-iron attributes: {1}",
-                api.Side, hoe?.Attributes?.Token?.ToString(Newtonsoft.Json.Formatting.None) ?? "<no item or no attributes>");
         }
 
         // Config defaults alone never reach an existing config, so the registry is applied here too.
-        private void ApplyRegisteredSockets(ICoreAPI api)
+        private void ApplyRegisteredSockets(ICoreAPI api, CANItemIndex index)
         {
             foreach (var it in CANJewelryRegistry.ExtraSocketCounts)
             {
                 if (it.Value == null || it.Value.Length == 0) continue;
-                ApplySocketRule(api, it.Key, it.Value);
+                ApplySocketRule(api, index, it.Key, it.Value);
             }
             foreach (var cvst in CANJewelryRegistry.ExtraVariantSockets)
             {
-                ApplyVariantRule(api, cvst);
+                ApplyVariantRule(index, cvst);
             }
         }
 
-        private void ApplySimpleJewelry(ICoreAPI api)
+        private void ApplySimpleJewelry(ICoreAPI api, CANItemIndex index)
         {
             foreach (var it in config.items_codes_with_socket_count_and_tiers)
             {
                 if (it.Value == null) continue;
                 if (it.Value.Length == 0)
                 {
-                    RemoveSockets(api, it.Key);
+                    RemoveSockets(index, it.Key);
                     continue;
                 }
-                ApplySocketRule(api, it.Key, it.Value);
+                ApplySocketRule(api, index, it.Key, it.Value);
             }
         }
 
-        private void ApplySocketRule(ICoreAPI api, string itemCodeWildcard, int[] tiers)
+        private void ApplySocketRule(ICoreAPI api, CANItemIndex index, string itemCodeWildcard, int[] tiers)
         {
-            Item[] items = api.World.SearchItems(new AssetLocation(itemCodeWildcard));
+            Item[] items = index.Search(new AssetLocation(itemCodeWildcard));
             if (items.Length == 0)
             {
                 if (config.debugMode)
@@ -1125,19 +1158,24 @@ namespace canjewelry.src
             JToken tiersToken = JToken.Parse(JsonConvert.SerializeObject(tiers));
             foreach (Item item in items)
             {
-                if (!item.HasBehavior<EncrustableCB>())
-                    item.CollectibleBehaviors = item.CollectibleBehaviors.Append(new EncrustableCB(item));
+                EnsureEncrustable(item);
 
                 EnsureAttributes(item);
+                // Later wins: an earlier variant rule would otherwise still shadow this one.
+                if (item.Attributes.Token is JObject token)
+                {
+                    token.Remove(CANJWConstants.CAN_CUSTOM_VARIANTS);
+                    token.Remove(CANJWConstants.CAN_CUSTOM_VARIANTS_COMPARE_KEY);
+                }
                 item.Attributes.Token[CANJWConstants.SOCKETS_TIERS_STRING] = tiersToken.DeepClone();
                 item.Attributes.Token[CANJWConstants.SOCKETS_NUMBER_STRING] = tiers.Length;
                 item.Attributes = new JsonObject(item.Attributes.Token);
             }
         }
 
-        private void RemoveSockets(ICoreAPI api, string itemCodeWildcard)
+        private void RemoveSockets(CANItemIndex index, string itemCodeWildcard)
         {
-            foreach (Item item in api.World.SearchItems(new AssetLocation(itemCodeWildcard)))
+            foreach (Item item in index.Search(new AssetLocation(itemCodeWildcard)))
             {
                 if (!(item.Attributes?.Token is JObject token)) continue;
 
@@ -1151,47 +1189,52 @@ namespace canjewelry.src
             }
         }
 
-        private void ApplyGemBehaviors(ICoreAPI api)
+        // Cuttable/appraisal behaviours are attached once in AssetsFinalize; they do not depend
+        // on the config, so they are not attached again here.
+        private void ApplyGemBehaviors(CANItemIndex index)
         {
-            Item[] roughGems = api.World.SearchItems(new AssetLocation("canjewelry:gem-rough-*"))
-                .Append(api.World.SearchItems(new AssetLocation("game:gem-*-rough")));
+            Item[] roughGems = index.Search(new AssetLocation("canjewelry:gem-rough-*"))
+                .Append(index.Search(new AssetLocation("game:gem-*-rough")));
 
             foreach (var gem in roughGems)
             {
                 string gemType = CANGemSize.GemTypeOf(gem);
                 if (config.gem_type_to_buff.ContainsKey(gemType))
-                    gem.Attributes.Token["canGemTypeToAttribute"] = config.gem_type_to_buff[gemType];
+                    gem.Attributes.Token[CANJWConstants.GEM_TYPE_TO_BUFF] = config.gem_type_to_buff[gemType];
             }
-            CANGemCuttableCB.AttachToRoughGems(api);
 
-            foreach (var gem in api.World.SearchItems(new AssetLocation("canjewelry:gem-cut-*")))
+            foreach (var gem in index.Search(new AssetLocation(CANJWConstants.CUT_GEMS_WILDCARD)))
             {
                 string gemType = CANGemSize.GemTypeOf(gem);
                 if (config.gem_type_to_buff.ContainsKey(gemType))
-                    gem.Attributes.Token["canGemTypeToAttribute"] = config.gem_type_to_buff[gemType];
+                    gem.Attributes.Token[CANJWConstants.GEM_TYPE_TO_BUFF] = config.gem_type_to_buff[gemType];
             }
         }
 
-        private void ApplyCustomVariants(ICoreAPI api)
+        private void ApplyCustomVariants(CANItemIndex index)
         {
             foreach (var cvst in config.custom_variants_sockets_tiers)
             {
-                ApplyVariantRule(api, cvst);
+                ApplyVariantRule(index, cvst);
             }
         }
 
-        private void ApplyVariantRule(ICoreAPI api, Config.CustomVariantSocketsTiers cvst)
+        private void ApplyVariantRule(CANItemIndex index, Config.CustomVariantSocketsTiers cvst)
         {
-            Item[] items = api.World.SearchItems(new AssetLocation(cvst.ItemCode));
+            Item[] items = index.Search(new AssetLocation(cvst.ItemCode));
             if (items.Length == 0) return;
 
             JToken tiersToken = JToken.Parse(JsonConvert.SerializeObject(cvst.SocketTiers));
             foreach (Item item in items)
             {
-                if (!item.HasBehavior<EncrustableCB>())
-                    item.CollectibleBehaviors = item.CollectibleBehaviors.Append(new EncrustableCB(item));
+                EnsureEncrustable(item);
 
                 EnsureAttributes(item);
+                if (item.Attributes.Token is JObject token)
+                {
+                    token.Remove(CANJWConstants.SOCKETS_TIERS_STRING);
+                    token.Remove(CANJWConstants.SOCKETS_NUMBER_STRING);
+                }
                 item.Attributes.Token[CANJWConstants.CAN_CUSTOM_VARIANTS] = tiersToken.DeepClone();
                 item.Attributes.Token[CANJWConstants.CAN_CUSTOM_VARIANTS_COMPARE_KEY] = cvst.AttributeKey;
             }
@@ -1210,11 +1253,11 @@ namespace canjewelry.src
             }
         }
 
-        private void ApplySocketLevels(ICoreAPI api)
+        private void ApplySocketLevels(ICoreAPI api, CANItemIndex index)
         {
             foreach (var it in config.LevelOfSocketByType)
             {
-                Item[] items = api.World.SearchItems(new AssetLocation(it.Key));
+                Item[] items = index.Search(new AssetLocation(it.Key));
                 if (items.Length == 0)
                 {
                     if (config.debugMode)
@@ -1226,7 +1269,7 @@ namespace canjewelry.src
                 foreach (Item item in items)
                 {
                     EnsureAttributes(item);
-                    item.Attributes.Token[CANJWConstants.LEVEL_OF_SOSCKET_STRING] = levelToken.DeepClone();
+                    item.Attributes.Token[CANJWConstants.LEVEL_OF_SOCKET_STRING] = levelToken.DeepClone();
                 }
             }
         }

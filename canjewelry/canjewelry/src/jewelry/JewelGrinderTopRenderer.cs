@@ -31,7 +31,10 @@ namespace canjewelry.src.jewelry
         public Matrixf ModelMat = new Matrixf();
 
         public float AngleRad;
-        private BEJewelGrinder be;
+        // The disc turns this many times per turn of the input shaft, as through a step-up gear:
+        // at the shaft's own pace it looked idle. Whole numbers only - the network angle wraps at
+        // a full turn, and a fraction would make the disc jump there.
+        private const float DiscSpeedMult = 3f;
 
         public double RenderOrder => 0.5;
 
@@ -43,20 +46,9 @@ namespace canjewelry.src.jewelry
             this.pos = pos;
             meshref = coreClientAPI.Render.UploadMesh(mesh);
         }
-        public JewelGrinderTopRenderer(
-          ICoreClientAPI coreClientAPI,
-          BEJewelGrinder be,
-          BlockPos pos,
-          MeshData mesh)
-        {
-            this.api = coreClientAPI;
-            this.pos = pos;
-            this.be = be;
-            this.meshref = coreClientAPI.Render.UploadMesh(mesh);
-        }
         public void OnRenderFrame(float deltaTime, EnumRenderStage stage)
         {
-            if (meshref != null && ShouldRender)
+            if (meshref != null && !meshref.Disposed && ShouldRender)
             {
                 IRenderAPI render = api.Render;
                 Vec3d cameraPos = api.World.Player.Entity.CameraPos;
@@ -65,7 +57,7 @@ namespace canjewelry.src.jewelry
                 IStandardShaderProgram standardShaderProgram = render.PreparedStandardShader(pos.X, pos.Y, pos.Z);
                 standardShaderProgram.Tex2D = api.BlockTextureAtlas.AtlasTextures[0].TextureId;
                 standardShaderProgram.ModelMatrix = ModelMat.Identity().Translate((double)pos.X - cameraPos.X, (double)pos.Y - cameraPos.Y, (double)pos.Z - cameraPos.Z).Translate(0.5f, 0f, 0.5f)
-                    .RotateY(AngleRad)
+                    .RotateY(AngleRad * DiscSpeedMult)
                     .Translate(-0.5f, -0f, -0.5f)
                     .Scale(1f,1f,1f)
                     .Values;
@@ -74,7 +66,7 @@ namespace canjewelry.src.jewelry
                 render.RenderMesh(meshref);
 
                 // Input shaft per connected side: modelled along +X, turned to the side, spun about its own axis.
-                if (shaftMeshref != null)
+                if (shaftMeshref != null && !shaftMeshref.Disposed)
                 {
                     foreach (BlockFacing face in ShaftFaces)
                     {
@@ -102,9 +94,12 @@ namespace canjewelry.src.jewelry
 
         public void Dispose()
         {
+            // Registered on the Opaque stage only (BEJewelGrinder.Initialize).
             api.Event.UnregisterRenderer(this, EnumRenderStage.Opaque);
-            meshref.Dispose();
+            meshref?.Dispose();
+            meshref = null;
             shaftMeshref?.Dispose();
+            shaftMeshref = null;
         }
     }
 }

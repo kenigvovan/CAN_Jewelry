@@ -423,7 +423,7 @@ public class OutdatedConfigScenarios : ConfigScenarioBase
         Assert.Equal(new[] { 3 }, Encrustable.GetSocketsTiers(Stack("game:knife-generic-meteoriciron")));
         Assert.Equal(-1, Encrustable.GetMaxAmountSockets(Stack("game:pickaxe-steel")));
         Assert.Empty(Encrustable.GetSocketsTiers(Stack("game:pickaxe-steel")));
-        Assert.Equal(2, Stack("canjewelry:cansocket-steel").Collectible.Attributes[CANJWConstants.LEVEL_OF_SOSCKET_STRING].AsInt());
+        Assert.Equal(2, Stack("canjewelry:cansocket-steel").Collectible.Attributes[CANJWConstants.LEVEL_OF_SOCKET_STRING].AsInt());
         await World.Ticks(1);
     }
 

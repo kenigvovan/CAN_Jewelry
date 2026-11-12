@@ -143,9 +143,9 @@ namespace canjewelry.src.utils
             ITreeAttribute cutGemTree = BuildCutGemTreeFromSocket(socket);
             gemStack.Attributes[CANJWConstants.CUT_GEM_TREE] = cutGemTree;
 
-            if (!cutGemTree.GetBool(CANJWConstants.GEM_FULL_PROCESSED) && socket.HasAttribute("savedGrindLayerInfo"))
+            if (!cutGemTree.GetBool(CANJWConstants.GEM_FULL_PROCESSED) && socket.HasAttribute(CANJWConstants.SAVED_GRIND_LAYER_INFO))
             {
-                gemStack.Attributes["cangrindlayerinfo"] = socket["savedGrindLayerInfo"].Clone();
+                gemStack.Attributes[CANJWConstants.GRIND_LAYER_INFO] = socket[CANJWConstants.SAVED_GRIND_LAYER_INFO].Clone();
             }
             if (socket.GetBool("wasExtracted", false)) gemStack.Attributes.SetBool("wasExtracted", true);
         }

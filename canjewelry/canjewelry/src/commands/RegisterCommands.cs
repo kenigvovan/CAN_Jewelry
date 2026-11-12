@@ -353,7 +353,7 @@ namespace canjewelry.src.commands
             ITreeAttribute cutGemTree = stack.Attributes.GetTreeAttribute(CANJWConstants.CUT_GEM_TREE);
             if (cutGemTree != null)
             {
-                int size = stack.Collectible.Attributes?["canGemType"].AsInt(1) ?? 1;
+                int size = stack.Collectible.Attributes?[CANJWConstants.GEM_TIER].AsInt(1) ?? 1;
                 bool legacy = !CANGemAppraisal.HasCarats(cutGemTree);
                 sb.AppendLine($"carats: {CANGemSize.GetCutCarats(cutGemTree, size, cfg)}{(legacy ? " (legacy, not stored)" : "")}, bucket {CANGemAppraisal.BucketForCarats(cfg, CANGemSize.GetCutCarats(cutGemTree, size, cfg))}");
                 sb.AppendLine("traits: " + string.Join(", ", CANGemAppraisal.GetTraits(cutGemTree)));

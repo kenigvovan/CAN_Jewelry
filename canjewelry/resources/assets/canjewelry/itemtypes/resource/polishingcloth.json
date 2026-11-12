@@ -5,9 +5,10 @@
     "canPolishStrength": 0.5,
     "handbook": { "groupBy": [ "canpolishingcloth" ] }
   },
-  "shape": { "base": "game:item/resource/cloth" },
+  "shape": { "base": "canjewelry:item/resource/polishingcloth" },
   "textures": {
-    "color": { "base": "game:block/cloth/linen/normal1" }
+    "cloth": { "base": "game:block/cloth/linen/normal1" },
+    "lime": { "base": "game:item/resource/quicklime" }
   },
   "creativeinventory": {
     "general": [ "*" ],

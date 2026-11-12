@@ -1,0 +1,87 @@
+{
+	"editor": {
+		"allAngles": true,
+		"entityTextureMode": false
+	},
+	"textureWidth": 16,
+	"textureHeight": 16,
+	"textures": {
+		"cloth": "game:block/cloth/linen/normal1",
+		"lime": "game:item/resource/quicklime"
+	},
+	"elements": [
+		{
+			"name": "base",
+			"from": [ 3.0, 0.0, 4.0 ],
+			"to": [ 13.0, 0.6, 12.0 ],
+			"rotationOrigin": [ 8.0, 0.0, 8.0 ],
+			"rotationY": 8.0,
+			"faces": {
+				"north": { "texture": "#cloth", "uv": [ 3.0, 0.0, 13.0, 0.6 ] },
+				"east": { "texture": "#cloth", "uv": [ 4.0, 0.0, 12.0, 0.6 ] },
+				"south": { "texture": "#cloth", "uv": [ 3.0, 0.0, 13.0, 0.6 ] },
+				"west": { "texture": "#cloth", "uv": [ 4.0, 0.0, 12.0, 0.6 ] },
+				"up": { "texture": "#cloth", "uv": [ 3.0, 4.0, 13.0, 12.0 ] },
+				"down": { "texture": "#cloth", "uv": [ 3.0, 4.0, 13.0, 12.0 ] }
+			},
+			"children": [
+				{
+					"name": "dust-base",
+					"from": [ 1.5, 0.6, 0.5 ],
+					"to": [ 4.0, 0.65, 2.5 ],
+					"faces": {
+						"up": { "texture": "#lime", "uv": [ 2.0, 2.0, 4.5, 4.0 ] }
+					}
+				}
+			]
+		},
+		{
+			"name": "fold",
+			"from": [ 4.0, 0.6, 5.0 ],
+			"to": [ 11.0, 1.2, 11.0 ],
+			"rotationOrigin": [ 8.0, 0.6, 8.0 ],
+			"rotationY": -12.0,
+			"faces": {
+				"north": { "texture": "#cloth", "uv": [ 4.0, 1.0, 11.0, 1.6 ] },
+				"east": { "texture": "#cloth", "uv": [ 5.0, 1.0, 11.0, 1.6 ] },
+				"south": { "texture": "#cloth", "uv": [ 4.0, 1.0, 11.0, 1.6 ] },
+				"west": { "texture": "#cloth", "uv": [ 5.0, 1.0, 11.0, 1.6 ] },
+				"up": { "texture": "#cloth", "uv": [ 4.0, 5.0, 11.0, 11.0 ] },
+				"down": { "texture": "#cloth", "uv": [ 4.0, 5.0, 11.0, 11.0 ] }
+			},
+			"children": [
+				{
+					"name": "dust-large",
+					"from": [ 1.0, 0.6, 1.0 ],
+					"to": [ 4.5, 0.65, 4.0 ],
+					"faces": {
+						"up": { "texture": "#lime", "uv": [ 5.0, 5.0, 8.5, 8.0 ] }
+					}
+				},
+				{
+					"name": "dust-small",
+					"from": [ 4.5, 0.6, 3.5 ],
+					"to": [ 6.0, 0.65, 5.5 ],
+					"faces": {
+						"up": { "texture": "#lime", "uv": [ 9.0, 9.0, 10.5, 11.0 ] }
+					}
+				}
+			]
+		},
+		{
+			"name": "corner",
+			"from": [ 9.5, 0.6, 9.0 ],
+			"to": [ 13.0, 1.0, 12.5 ],
+			"rotationOrigin": [ 9.5, 0.6, 10.75 ],
+			"rotationZ": -16.0,
+			"faces": {
+				"north": { "texture": "#cloth", "uv": [ 9.0, 2.0, 12.5, 2.4 ] },
+				"east": { "texture": "#cloth", "uv": [ 9.0, 2.0, 12.5, 2.4 ] },
+				"south": { "texture": "#cloth", "uv": [ 9.0, 2.0, 12.5, 2.4 ] },
+				"west": { "texture": "#cloth", "uv": [ 9.0, 2.0, 12.5, 2.4 ] },
+				"up": { "texture": "#cloth", "uv": [ 9.5, 9.0, 13.0, 12.5 ] },
+				"down": { "texture": "#cloth", "uv": [ 9.5, 9.0, 13.0, 12.5 ] }
+			}
+		}
+	]
+}

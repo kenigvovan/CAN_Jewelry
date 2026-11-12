@@ -115,10 +115,10 @@ public class StartupItemScenarios : ConfigScenarioBase
         {
             foreach (Item socket in World.Api.World.SearchItems(new AssetLocation(level.Key)))
             {
-                Assert.Equal(level.Value, socket.Attributes[CANJWConstants.LEVEL_OF_SOSCKET_STRING].AsInt());
+                Assert.Equal(level.Value, socket.Attributes[CANJWConstants.LEVEL_OF_SOCKET_STRING].AsInt());
             }
         }
-        Assert.Equal(3, Stack("canjewelry:cansocket-steel").Collectible.Attributes[CANJWConstants.LEVEL_OF_SOSCKET_STRING].AsInt());
+        Assert.Equal(3, Stack("canjewelry:cansocket-steel").Collectible.Attributes[CANJWConstants.LEVEL_OF_SOCKET_STRING].AsInt());
         await World.Ticks(1);
     }
 

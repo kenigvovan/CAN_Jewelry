@@ -23,11 +23,11 @@ namespace canjewelry.src.eb
      */
     public class CANGemBuffAffected : EntityBehavior
     {
-        private const string CHARACTER_INV = "character";
-        private const string HOTBAR_INV = "hotbar";
-        private const string ADDITIONAL_INV = "additionaljewelrycharacter";
+        private const string CHARACTER_INV = Vintagestory.API.Config.GlobalConstants.characterInvClassName;
+        private const string HOTBAR_INV = Vintagestory.API.Config.GlobalConstants.hotBarInvClassName;
+        private const string ADDITIONAL_INV = canjewelry.AdditionalJewelryInventory;
 
-        // Stat key holding the summed up buff of all encrusted gems.
+        // Stat key holding the summed up buff of all encrusted gems (not the stack attribute of the same name).
         private const string BUFF_STAT_KEY = "canencrusted";
         // Legacy key of the old delta implementation, kept only to be able to clean it up.
         private const string LEGACY_NEG_STAT_KEY = "canencrustedneg";

@@ -45,10 +45,10 @@ namespace canjewelry.src.eb
         {
             base.OnEntityDespawn(despawn);
             IPlayer player = this.Player;
-            IInventory inv = ((player != null) ? player.InventoryManager.GetOwnInventory("backpack") : null);
+            IInventory inv = ((player != null) ? player.InventoryManager.GetOwnInventory(Vintagestory.API.Config.GlobalConstants.backpackInvClassName) : null);
             if (inv != null)
             {
-                inv.SlotModified -= base.Inventory_SlotModifiedBackpack;
+                inv.SlotModified -=base.Inventory_SlotModifiedBackpack;
             }
         }
         protected override void loadInv()
@@ -63,7 +63,7 @@ namespace canjewelry.src.eb
             {
                 this.slotModifiedRegistered = true;
                 IPlayer player = this.Player;
-                IInventory inv = ((player != null) ? player.InventoryManager.GetOwnInventory("backpack") : null);
+                IInventory inv = ((player != null) ? player.InventoryManager.GetOwnInventory(Vintagestory.API.Config.GlobalConstants.backpackInvClassName) : null);
                 if (inv != null)
                 {
                     inv.SlotModified += base.Inventory_SlotModifiedBackpack;

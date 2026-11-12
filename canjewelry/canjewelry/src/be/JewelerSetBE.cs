@@ -17,39 +17,20 @@ using Vintagestory.GameContent;
 
 namespace canjewelry.src.jewelry
 {
-    public class JewelerSetBE : BlockEntityOpenableContainer, ITexPositionSource
+    public class JewelerSetBE : BlockEntityOpenableContainer
     {
         public InventoryJewelerSet inventory;
         private ICoreClientAPI capi;
         private ICoreServerAPI sapi;
-        protected CollectibleObject nowTesselatingObj;
-        protected Shape nowTesselatingShape;
         GuiDialogJewelerSet renameGui;
-        BlockFacing facing;
-        public virtual string AttributeTransformCode => "groundTransform";
-        public virtual string ClassCode
-        {
-            get
-            {
-                return this.InventoryClassName;
-            }
-        }
-        protected Dictionary<string, MeshData> MeshCache
-        {
-            get
-            {
-                return ObjectCacheUtil.GetOrCreate<Dictionary<string, MeshData>>(this.Api, "meshesJewelrySet-" + this.ClassCode, () => new Dictionary<string, MeshData>());
-            }
-        }
         public override InventoryBase Inventory => this.inventory;
         public override string InventoryClassName => "canjewelerset";
-        public Size2i AtlasSize => this.capi.BlockTextureAtlas.Size;
         public JewelerSetBE()
         {
             this.inventory = new InventoryJewelerSet((string)null, (ICoreAPI)null);
             this.inventory.Pos = this.Pos;
 
-            this.inventory.OnInventoryClosed += new OnInventoryClosedDelegate(this.OnInventoryClosed);
+            this.inventory.OnInventoryClosed += new OnInventoryClosedDelegate(this.OnJewelerSetClosed);
             this.inventory.OnInventoryOpened += new OnInventoryOpenedDelegate(this.OnInvOpened);
             this.inventory.SlotModified +=
             (int slotId) => {
@@ -137,19 +118,6 @@ namespace canjewelry.src.jewelry
                 this.capi = api as ICoreClientAPI;
             this.inventory.LateInitialize("canjewelerset-" + this.Pos.X.ToString() + "/" + this.Pos.Y.ToString() + "/" + this.Pos.Z.ToString(), api);
             this.inventory.Pos = this.Pos;
-            if (this.capi != null)
-            {
-                this.inventory.SlotModified += (int slotId) =>
-                {
-                    if (slotId == 0)
-                    {
-                        this.UpdateMeshes();
-                    }                   
-                };
-                this.UpdateMeshes();
-                Block block = (this.Api as ICoreClientAPI).World.BlockAccessor.GetBlock(this.Pos);
-                this.facing = BlockFacing.FromCode(block.LastCodePart());
-            }
             // The handler that used to sit here rolled the cut for slot 1 a second time, with a
             // Random of its own; the one registered in the constructor covers slots 1 to 3 and is
             // now server-only, which is what this one was for.
@@ -225,7 +193,7 @@ namespace canjewelry.src.jewelry
         }
 
         // Clears the field before closing: TryClose() re-enters through
-        // OnInventoryClosed(), which would otherwise dispose the dialog twice.
+        // OnJewelerSetClosed(), which would otherwise dispose the dialog twice.
         private void CloseDialog()
         {
             GuiDialogJewelerSet dialog = renameGui;
@@ -397,263 +365,11 @@ namespace canjewelry.src.jewelry
             }
             return true;
         }
-        public override bool OnTesselation(ITerrainMeshPool mesher, ITesselatorAPI tessThreadTesselator)
-        {
-            // Item-on-top mesh removed — the placed jewelry is now shown in the
-            // dialog's 3D preview instead.
-            /*var shape = new Shape
-            {
-                // Создание шейпа куба
-                Elements = new[]
-                {
-                    new ShapeElement
-                    {
-                        From = new double[]{0, 0, 0},
-                        To = new double[]{1, 12, 1},
-                        FacesResolved = new ShapeElementFace[]
-                        {
-                            new ShapeElementFace { Texture = "top" },
-                            new ShapeElementFace { Texture = "top" },
-                            new ShapeElementFace { Texture = "top" },
-                            new ShapeElementFace { Texture = "top" },
-                            new ShapeElementFace { Texture = "top" },
-                            new ShapeElementFace { Texture = "top" }
-                        }
-                    }
-                }
-            };
-
-            // Применение шейпа к блоку
-            //"jewelgrinder-top", Shape.TryGet(this.Api, "canjewelry:shapes/block/jewelgrinder-top.json"), out modeldata, (ITexPositionSource)this, new Vec3f(0.0f, block.Shape.rotateY, 0.0f)
-            MeshData modeldata;
-            canjewelry.capi.Tesselator.TesselateShape("block", shape, out modeldata, this);
-            mesher.AddMeshData(modeldata);*/
-
-            return false;
-        }
-        public void UpdateMeshes()
-        {
-            if (this.inventory == null)
-            {
-                return;
-            }
-            for (int slotid = 0; slotid < 1; slotid++)
-            {
-                if (!this.inventory[slotid].Empty)
-                {
-                    this.getOrCreateMesh(this.inventory[slotid], slotid);
-                }
-            }
-            this.MarkDirty(true);
-        }
-        protected virtual string getMeshCacheKey(ItemSlot slot)
-        {
-            IContainedMeshSource meshSource = slot.Itemstack.Collectible as IContainedMeshSource;
-            if (meshSource != null)
-            {
-                return meshSource.GetMeshCacheKey(slot);
-            }
-            return slot.Itemstack.Collectible.Code.ToString();
-        }
-        protected MeshData getMesh(ItemSlot slot)
-        {
-            string key = this.getMeshCacheKey(slot);
-            MeshData meshdata;
-            this.MeshCache.TryGetValue(key + this.facing, out meshdata);
-            return meshdata;
-        }
-
-        private static readonly Vec3f MeshOrigin = new Vec3f(0.5f, 0.5f, 0.5f);
-
-        // Per-weapon poses extracted from the OLD hardcoded chain. Same numbers,
-        // structured as a dispatch table instead of a 9-branch if/else.
-        // Match: Item.Code.Path.Contains(PathSubstring).
-        private readonly struct WeaponPose
-        {
-            public readonly string PathSubstring;
-            public readonly float Scale;
-            public readonly float RotX, RotY, RotZ;
-            public readonly float TrX, TrY, TrZ;
-
-            public WeaponPose(string sub, float scale, float rx, float ry, float rz, float tx, float ty, float tz)
-            { PathSubstring = sub; Scale = scale; RotX = rx; RotY = ry; RotZ = rz; TrX = tx; TrY = ty; TrZ = tz; }
-        }
-
-        private static readonly float PI = (float)Math.PI;
-        private static readonly WeaponPose[] WeaponPoses = new[]
-        {
-            new WeaponPose("quarterstaff-plain-", 0.5f, 0,        PI * 0.6f, 0,           -0.2f, 10.5f/16, -0.2f),
-            new WeaponPose("axe-long-plain-",     0.7f, 0,        PI * 0.6f, 0,           -0.2f, 12f/16,   -0.2f),
-            new WeaponPose("sword-great-plain-",  0.6f, PI * 0.5f, 0,         PI * 0.45f, -0.2f, 8.5f/16,  -0.2f),
-            new WeaponPose("sword-long-plain-",   0.6f, PI * 0.5f, 0,         PI * 0.45f, -0.2f, 8.5f/16,  -0.2f),
-            new WeaponPose("sword-short-plain-",  0.6f, PI * 0.5f, 0,         PI * 0.45f, -0.2f, 8.5f/16,  -0.2f),
-            new WeaponPose("javelin-plain-",      0.7f, PI * 0.5f, 0,         PI * 0.45f, -0.1f, 8.5f/16,   0.2f),
-            new WeaponPose("pike-plain-",         0.5f, PI * 0.5f, 0,         PI * 0.45f, -0.1f, 8.5f/16,   0.6f),
-            new WeaponPose("club-plain-",         0.6f, PI * 0.5f, 0,         PI * 0.45f, -0.2f, 8.5f/16,  -0.2f),
-            new WeaponPose("halberd-plain-",      0.7f, PI * 0.5f, 0,         PI * 0.45f, -0.2f, 8.5f/16,   0.5f),
-        };
-
-        protected virtual MeshData getOrCreateMesh(ItemSlot slot, int index)
-        {
-            // While debugMode is on, skip the cache so iterating on poses (constants
-            // in WeaponPoses or jewelry transforms) is visible after a single restart
-            // without the previous mesh sticking around per-session.
-            bool debugBypass = canjewelry.config?.debugMode == true;
-
-            if (!debugBypass)
-            {
-                MeshData cached = this.getMesh(slot);
-                if (cached != null) return cached;
-            }
-
-            MeshData mesh = BuildBaseMesh(slot);
-            mesh.Scale(MeshOrigin, 0.5f, 0.5f, 0.5f);
-
-            ApplyDisplayTransform(slot.Itemstack, mesh);
-            ApplyFacingRotation(mesh);
-
-            if (!debugBypass)
-            {
-                string newKey = this.getMeshCacheKey(slot);
-                this.MeshCache[newKey + this.facing] = mesh;
-            }
-            return mesh;
-        }
-
-        private MeshData BuildBaseMesh(ItemSlot slot)
-        {
-            IContainedMeshSource meshSource = slot.Itemstack.Collectible as IContainedMeshSource;
-            if (meshSource != null)
-            {
-                MeshData m = meshSource.GenMesh(slot, this.capi.BlockTextureAtlas, this.Pos);
-                if (m != null) return m;
-            }
-
-            ICoreClientAPI cApi = this.Api as ICoreClientAPI;
-            if (slot.Itemstack.Class == EnumItemClass.Block)
-            {
-                return cApi.TesselatorManager.GetDefaultBlockMesh(slot.Itemstack.Block).Clone();
-            }
-
-            this.nowTesselatingObj = slot.Itemstack.Collectible;
-            this.nowTesselatingShape = slot.Itemstack.Item.Shape?.Base != null
-                ? cApi.TesselatorManager.GetCachedShape(slot.Itemstack.Item.Shape.Base)
-                : null;
-            cApi.Tesselator.TesselateItem(slot.Itemstack.Item, out MeshData itemMesh, this);
-            itemMesh.RenderPassesAndExtraBits.Fill((short)EnumChunkRenderPass.BlendNoCull);
-            return itemMesh;
-        }
-
-        private void ApplyDisplayTransform(ItemStack stack, MeshData mesh)
-        {
-            // Jewelry poses used to be case 1 here, switching on four mod-owned item classes.
-            // Dropped with the core/content split: the classes move to the content mod, and the
-            // whole mesh path is dead anyway — OnTesselation adds no mesh, the placed item is
-            // shown in the dialog's 3D preview instead.
-
-            // 2. Known vanilla weapons via WeaponPoses table (poses preserved from OLD impl).
-            if (TryApplyWeaponPose(stack, mesh)) return;
-
-            // 3. Outfit items dispatch on -head- vs body.
-            if (stack.Item != null && stack.Item.StorageFlags == EnumItemStorageFlags.Outfit)
-            {
-                if (stack.Collectible.Code.Path.Contains("-head-"))
-                {
-                    mesh.Rotate(MeshOrigin, 0, (float)Math.PI / 2, 0f);
-                    mesh.Translate(-3f / 16, 0, 0f);
-                }
-                else
-                {
-                    mesh.Rotate(MeshOrigin, 0f, (float)Math.PI / 2, 0f);
-                    mesh.Translate(0, 12f / 16, 0);
-                    mesh.Rotate(MeshOrigin, (float)Math.PI / 2, 0f, 0f);
-                    mesh.Translate(0, 9f / 16, -1);
-                }
-                return;
-            }
-
-            // 4. Default fallback for unknown items.
-            mesh.Rotate(MeshOrigin, 0f, (float)Math.PI / 2, 0f);
-            mesh.Translate(0, 13f / 16, 0);
-        }
-
-        private bool TryApplyWeaponPose(ItemStack stack, MeshData mesh)
-        {
-            string path = stack.Item?.Code?.Path;
-            if (path == null) return false;
-
-            foreach (var p in WeaponPoses)
-            {
-                if (path.Contains(p.PathSubstring))
-                {
-                    mesh.Scale(MeshOrigin, p.Scale, p.Scale, p.Scale);
-                    mesh.Rotate(MeshOrigin, p.RotX, p.RotY, p.RotZ);
-                    mesh.Translate(p.TrX, p.TrY, p.TrZ);
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        private void ApplyFacingRotation(MeshData mesh)
-        {
-            if (this.facing == BlockFacing.SOUTH) mesh.Rotate(MeshOrigin, 0f, -2.35f, 0f);
-            else if (this.facing == BlockFacing.NORTH) mesh.Rotate(MeshOrigin, 0f, 1.0f, 0f);
-            else if (this.facing == BlockFacing.EAST) mesh.Rotate(MeshOrigin, 0f, -1.0f, 0f);
-            else mesh.Rotate(MeshOrigin, 0f, 2.35f, 0f);
-        }
-
-        private void OnInventoryClosed(IPlayer player)
+        private void OnJewelerSetClosed(IPlayer player)
         {
             this.renameGui?.Dispose();
             this.renameGui = null;
         }
         protected virtual void OnInvOpened(IPlayer player) => this.inventory.PutLocked = false;    
-        public TextureAtlasPosition this[string textureCode]
-        {
-            get
-            {
-
-                Dictionary<string, CompositeTexture> dictionary;
-                if (this.nowTesselatingObj != null) {
-                     dictionary   = this.nowTesselatingObj is Vintagestory.API.Common.Item nowTesselatingObj ? nowTesselatingObj.Textures : (Dictionary<string, CompositeTexture>)(this.nowTesselatingObj as Block).Textures;
-                }
-                else
-                {
-                    dictionary = new Dictionary<string, CompositeTexture>();
-                    foreach(var it in (this.Block as Block).Textures)
-                    {
-                        dictionary[it.Key] = it.Value;
-                    }
-                }
-                    AssetLocation texturePath = (AssetLocation)null;
-                CompositeTexture compositeTexture;
-                if (dictionary.TryGetValue(textureCode, out compositeTexture))
-                    texturePath = compositeTexture.Baked.BakedName;
-                if ((object)texturePath == null && dictionary.TryGetValue("all", out compositeTexture))
-                    texturePath = compositeTexture.Baked.BakedName;
-                if ((object)texturePath == null)
-                    this.nowTesselatingShape?.Textures.TryGetValue(textureCode, out texturePath);
-                if ((object)texturePath == null)
-                    texturePath = new AssetLocation(textureCode);
-                return this.getOrCreateTexPos(texturePath);
-            }
-        }
-        private TextureAtlasPosition getOrCreateTexPos(AssetLocation texturePath)
-        {
-            TextureAtlasPosition texPos = this.capi.BlockTextureAtlas[texturePath];
-            if (texPos == null)
-            {
-                IAsset asset = this.capi.Assets.TryGet(texturePath.Clone().WithPathPrefixOnce("textures/").WithPathAppendixOnce(".png"));
-                if (asset != null)
-                {
-                    BitmapRef bitmap = asset.ToBitmap(this.capi);
-                    this.capi.BlockTextureAtlas.InsertTextureCached(texturePath, (IBitmap)bitmap, out int _, out texPos);
-                }
-                else
-                    this.capi.World.Logger.Warning("For render in block " + this.Block.Code?.ToString() + ", item {0} defined texture {1}, not no such texture found.", (object)this.nowTesselatingObj.Code, (object)texturePath);
-            }
-            return texPos;
-        }
     }
 }

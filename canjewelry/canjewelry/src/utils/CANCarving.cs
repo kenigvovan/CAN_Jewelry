@@ -78,22 +78,14 @@ namespace canjewelry.src.utils
             return material == null ? null : new ItemStack(material);
         }
 
-        /// <summary>Carat budget of a piece; accuracy is 1 for a flawless carving.</summary>
-        public static float Budget(float formBudget, ItemStack workItem, float accuracy, float step)
-        {
-            float ceiling = workItem.Attributes.GetFloat(CANJWConstants.CARVE_CEILING, 1f);
-            return Math.Max(step, CANGemAppraisal.RoundCarats(formBudget * ceiling * Math.Clamp(accuracy, 0f, 1f), step));
-        }
-
         /// <summary>
-        /// Turns the recipe's output into the finished piece: the budget onto the stack in place of
-        /// the form's base, and no luster yet, so an unpolished piece reads as such.
+        /// Turns the recipe's output into the finished piece: no luster yet, so an unpolished piece
+        /// reads as such. Pieces carry no carat budget any more: jewelry made of them holds what
+        /// its own type (cancaratbudget) or the config says, whatever the pieces were.
         /// </summary>
         public static void FinishPiece(ItemStack piece, ItemStack workItem, float accuracy, float step)
         {
-            float formBudget = piece.Attributes.GetFloat(CANJWConstants.CARVE_BUDGET, 1f);
             piece.Attributes.RemoveAttribute(CANJWConstants.CARVE_BUDGET);
-            piece.Attributes.SetFloat(CANJWConstants.CARAT_BUDGET, Budget(formBudget, workItem, accuracy, step));
             piece.Attributes.SetFloat(CANJWConstants.LUSTER, 0f);
 
             ITreeAttribute work = workItem.Attributes;
@@ -131,34 +123,28 @@ namespace canjewelry.src.utils
         }
 
         /// <summary>
-        /// Jewelry crafted from carved pieces: their budgets add up, unless the jewelry sets
-        /// canbudgetfrompieces to false and keeps its own; it shines no more than its dullest
-        /// piece. Inputs without a budget are not pieces and are left out. The jewelry takes the
-        /// material of its first piece.
+        /// Jewelry crafted from carved pieces: it shines no more than its dullest piece and takes
+        /// the material of its first one. Its carat budget is its type's, not the pieces' - a
+        /// necklace of one, three or five pieces would otherwise be balanced by how many went in.
+        /// Inputs without luster or material are not pieces and are left out.
         /// </summary>
         public static void CombinePieces(ItemSlot[] inputs, ItemStack output, float step)
         {
             if (output == null) return;
-            float budget = 0f, luster = 1f;
+            float luster = 1f;
             int pieces = 0;
             foreach (ItemSlot slot in inputs ?? new ItemSlot[0])
             {
                 ITreeAttribute attrs = slot?.Itemstack?.Attributes;
-                if (attrs == null || !attrs.HasAttribute(CANJWConstants.CARAT_BUDGET)) continue;
-                budget += attrs.GetFloat(CANJWConstants.CARAT_BUDGET);
+                if (attrs == null || !(attrs.HasAttribute(CANJWConstants.LUSTER) || attrs.HasAttribute(CANJWConstants.PIECE_TEXTURE))) continue;
                 luster = Math.Min(luster, attrs.GetFloat(CANJWConstants.LUSTER));
                 if (pieces == 0) CopyPieceMaterial(slot.Itemstack, output);
                 pieces++;
             }
+            output.Attributes.RemoveAttribute(CANJWConstants.CARAT_BUDGET);
             if (pieces == 0) return;
 
             output.Attributes.SetFloat(CANJWConstants.LUSTER, luster);
-            if (output.Collectible.Attributes?[CANJWConstants.BUDGET_FROM_PIECES].AsBool(true) == false)
-            {
-                output.Attributes.RemoveAttribute(CANJWConstants.CARAT_BUDGET);
-                return;
-            }
-            output.Attributes.SetFloat(CANJWConstants.CARAT_BUDGET, Math.Max(step, CANGemAppraisal.RoundCarats(budget, step)));
         }
 
         public static float LusterAfterStage(CarvingConfig cfg, int stage)

@@ -1,13 +1,19 @@
 ﻿[
   {
 
-    "ingredientPattern": "_S_,SRS,_S_",
+    "ingredientPattern": "CS_,SRS,_S_",
     "ingredients": {
       "R": {
         "type": "block",
         "code": "game:rockpolished-*",
         "name": "stone-type",
         "allowedVariants": [ "andesite", "chalk", "chert", "conglomerate", "limestone", "claystone", "granite", "sandstone", "shale", "basalt", "peridotite", "phyllite", "slate", "bauxite", "kimberlite" ]
+      },
+      "C": {
+        "type": "item",
+        "code": "game:cloth-*",
+        "name": "cloth",
+        "allowedVariants": [ "plain", "brown", "green", "pink", "blue", "red", "purple", "yellow", "orange", "gray", "black", "white" ]
       },
       "S": {
         "type": "item",
@@ -24,19 +30,26 @@
       "quantity": 1,
       "attributes": {
         "metal": "tinbronze",
-        "stone": "{stone-type}"
+        "stone": "{stone-type}",
+        "mat": "{cloth}"
       }
     }
   },
   {
 
-    "ingredientPattern": "_S_,SRS,_S_",
+    "ingredientPattern": "CS_,SRS,_S_",
     "ingredients": {
       "R": {
         "type": "block",
         "code": "game:rockpolished-*",
         "name": "stone-type",
         "allowedVariants": [ "andesite", "chalk", "chert", "conglomerate", "limestone", "claystone", "granite", "sandstone", "shale", "basalt", "peridotite", "phyllite", "slate", "bauxite", "kimberlite" ]
+      },
+      "C": {
+        "type": "item",
+        "code": "game:cloth-*",
+        "name": "cloth",
+        "allowedVariants": [ "plain", "brown", "green", "pink", "blue", "red", "purple", "yellow", "orange", "gray", "black", "white" ]
       },
       "S": {
         "type": "item",
@@ -53,19 +66,26 @@
       "quantity": 1,
       "attributes": {
         "metal": "bismuthbronze",
-        "stone": "{stone-type}"
+        "stone": "{stone-type}",
+        "mat": "{cloth}"
       }
     }
   },
   {
 
-    "ingredientPattern": "_S_,SRS,_S_",
+    "ingredientPattern": "CS_,SRS,_S_",
     "ingredients": {
       "R": {
         "type": "block",
         "code": "game:rockpolished-*",
         "name": "stone-type",
         "allowedVariants": [ "andesite", "chalk", "chert", "conglomerate", "limestone", "claystone", "granite", "sandstone", "shale", "basalt", "peridotite", "phyllite", "slate", "bauxite", "kimberlite" ]
+      },
+      "C": {
+        "type": "item",
+        "code": "game:cloth-*",
+        "name": "cloth",
+        "allowedVariants": [ "plain", "brown", "green", "pink", "blue", "red", "purple", "yellow", "orange", "gray", "black", "white" ]
       },
       "S": {
         "type": "item",
@@ -82,19 +102,26 @@
       "quantity": 1,
       "attributes": {
         "metal": "blackbronze",
-        "stone": "{stone-type}"
+        "stone": "{stone-type}",
+        "mat": "{cloth}"
       }
     }
   },
   {
 
-    "ingredientPattern": "_S_,SRS,_S_",
+    "ingredientPattern": "CS_,SRS,_S_",
     "ingredients": {
       "R": {
         "type": "block",
         "code": "game:rockpolished-*",
         "name": "stone-type",
         "allowedVariants": [ "andesite", "chalk", "chert", "conglomerate", "limestone", "claystone", "granite", "sandstone", "shale", "basalt", "peridotite", "phyllite", "slate", "bauxite", "kimberlite" ]
+      },
+      "C": {
+        "type": "item",
+        "code": "game:cloth-*",
+        "name": "cloth",
+        "allowedVariants": [ "plain", "brown", "green", "pink", "blue", "red", "purple", "yellow", "orange", "gray", "black", "white" ]
       },
       "S": {
         "type": "item",
@@ -111,19 +138,26 @@
       "quantity": 1,
       "attributes": {
         "metal": "gold",
-        "stone": "{stone-type}"
+        "stone": "{stone-type}",
+        "mat": "{cloth}"
       }
     }
   },
   {
 
-    "ingredientPattern": "_S_,SRS,_S_",
+    "ingredientPattern": "CS_,SRS,_S_",
     "ingredients": {
       "R": {
         "type": "block",
         "code": "game:rockpolished-*",
         "name": "stone-type",
         "allowedVariants": [ "andesite", "chalk", "chert", "conglomerate", "limestone", "claystone", "granite", "sandstone", "shale", "basalt", "peridotite", "phyllite", "slate", "bauxite", "kimberlite" ]
+      },
+      "C": {
+        "type": "item",
+        "code": "game:cloth-*",
+        "name": "cloth",
+        "allowedVariants": [ "plain", "brown", "green", "pink", "blue", "red", "purple", "yellow", "orange", "gray", "black", "white" ]
       },
       "S": {
         "type": "item",
@@ -140,19 +174,26 @@
       "quantity": 1,
       "attributes": {
         "metal": "silver",
-        "stone": "{stone-type}"
+        "stone": "{stone-type}",
+        "mat": "{cloth}"
       }
     }
   },
   {
 
-    "ingredientPattern": "_S_,SRS,_S_",
+    "ingredientPattern": "CS_,SRS,_S_",
     "ingredients": {
       "R": {
         "type": "block",
         "code": "game:rockpolished-*",
         "name": "stone-type",
         "allowedVariants": [ "andesite", "chalk", "chert", "conglomerate", "limestone", "claystone", "granite", "sandstone", "shale", "basalt", "peridotite", "phyllite", "slate", "bauxite", "kimberlite" ]
+      },
+      "C": {
+        "type": "item",
+        "code": "game:cloth-*",
+        "name": "cloth",
+        "allowedVariants": [ "plain", "brown", "green", "pink", "blue", "red", "purple", "yellow", "orange", "gray", "black", "white" ]
       },
       "S": {
         "type": "item",
@@ -169,19 +210,26 @@
       "quantity": 1,
       "attributes": {
         "metal": "iron",
-        "stone": "{stone-type}"
+        "stone": "{stone-type}",
+        "mat": "{cloth}"
       }
     }
   },
   {
 
-    "ingredientPattern": "_S_,SRS,_S_",
+    "ingredientPattern": "CS_,SRS,_S_",
     "ingredients": {
       "R": {
         "type": "block",
         "code": "game:rockpolished-*",
         "name": "stone-type",
         "allowedVariants": [ "andesite", "chalk", "chert", "conglomerate", "limestone", "claystone", "granite", "sandstone", "shale", "basalt", "peridotite", "phyllite", "slate", "bauxite", "kimberlite" ]
+      },
+      "C": {
+        "type": "item",
+        "code": "game:cloth-*",
+        "name": "cloth",
+        "allowedVariants": [ "plain", "brown", "green", "pink", "blue", "red", "purple", "yellow", "orange", "gray", "black", "white" ]
       },
       "S": {
         "type": "item",
@@ -198,19 +246,26 @@
       "quantity": 1,
       "attributes": {
         "metal": "meteoriciron",
-        "stone": "{stone-type}"
+        "stone": "{stone-type}",
+        "mat": "{cloth}"
       }
     }
   },
   {
 
-    "ingredientPattern": "_S_,SRS,_S_",
+    "ingredientPattern": "CS_,SRS,_S_",
     "ingredients": {
       "R": {
         "type": "block",
         "code": "game:rockpolished-*",
         "name": "stone-type",
         "allowedVariants": [ "andesite", "chalk", "chert", "conglomerate", "limestone", "claystone", "granite", "sandstone", "shale", "basalt", "peridotite", "phyllite", "slate", "bauxite", "kimberlite" ]
+      },
+      "C": {
+        "type": "item",
+        "code": "game:cloth-*",
+        "name": "cloth",
+        "allowedVariants": [ "plain", "brown", "green", "pink", "blue", "red", "purple", "yellow", "orange", "gray", "black", "white" ]
       },
       "S": {
         "type": "item",
@@ -227,19 +282,26 @@
       "quantity": 1,
       "attributes": {
         "metal": "steel",
-        "stone": "{stone-type}"
+        "stone": "{stone-type}",
+        "mat": "{cloth}"
       }
     }
   },
   {
 
-    "ingredientPattern": "_S_,SRS,_S_",
+    "ingredientPattern": "CS_,SRS,_S_",
     "ingredients": {
       "R": {
         "type": "block",
         "code": "game:rockpolished-*",
         "name": "stone-type",
         "allowedVariants": [ "andesite", "chalk", "chert", "conglomerate", "limestone", "claystone", "granite", "sandstone", "shale", "basalt", "peridotite", "phyllite", "slate", "bauxite", "kimberlite" ]
+      },
+      "C": {
+        "type": "item",
+        "code": "game:cloth-*",
+        "name": "cloth",
+        "allowedVariants": [ "plain", "brown", "green", "pink", "blue", "red", "purple", "yellow", "orange", "gray", "black", "white" ]
       },
       "S": {
         "type": "item",
@@ -256,7 +318,8 @@
       "quantity": 1,
       "attributes": {
         "metal": "copper",
-        "stone": "{stone-type}"
+        "stone": "{stone-type}",
+        "mat": "{cloth}"
       }
     }
   }

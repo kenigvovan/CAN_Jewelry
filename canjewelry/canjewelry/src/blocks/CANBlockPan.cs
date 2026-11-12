@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using canjewelry.src.render;
 using canjewelry.src.utils;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
@@ -12,9 +13,9 @@ using Vintagestory.GameContent;
 
 namespace canjewelry.src.blocks
 {
-    public class CANBlockPan : Block, ITexPositionSource
+    public class CANBlockPan : Block
     {
-        public Size2i AtlasSize { get; set; }
+        private const string FilledMeshPrefix = "canjewelry:pan-filled-";
 
         // One instance per pan block type, so this stays a handful of entries. Held to rebuild the
         // drop tables when the config behind them is replaced.
@@ -75,6 +76,7 @@ namespace canjewelry.src.blocks
         {
             // Otherwise a re-join in the same process keeps the previous world's blocks alive here.
             loadedPans.Remove(this);
+            if (api.Side == EnumAppSide.Client) MeshRefLru.DisposeCachedByPrefix(api, FilledMeshPrefix);
             base.OnUnloaded(api);
         }
 
@@ -189,17 +191,6 @@ namespace canjewelry.src.blocks
                 return new ItemStack(item, 1);
             }
         }
-        public TextureAtlasPosition this[string textureCode]
-        {
-            get
-            {
-                if (textureCode == "material")
-                {
-                    return this.matTexPosition;
-                }
-                return this.ownTextureSource[textureCode];
-            }
-        }
         public string GetBlockMaterialCode(ItemStack stack)
         {
             if (stack == null)
@@ -211,15 +202,15 @@ namespace canjewelry.src.blocks
             {
                 return null;
             }
-            return attributes.GetString("materialBlockCode", null);
+            return attributes.GetString(CANJWConstants.PAN_MATERIAL_CODE, null);
         }
         public void SetMaterial(ItemSlot slot, string materialCode)
         {
-            slot.Itemstack.Attributes.SetString("materialBlockCode", materialCode);
+            slot.Itemstack.Attributes.SetString(CANJWConstants.PAN_MATERIAL_CODE, materialCode);
         }
         public void RemoveMaterial(ItemSlot slot)
         {
-            slot.Itemstack.Attributes.RemoveAttribute("materialBlockCode");
+            slot.Itemstack.Attributes.RemoveAttribute(CANJWConstants.PAN_MATERIAL_CODE);
         }
         public override void OnBeforeRender(ICoreClientAPI capi, ItemStack itemstack, EnumItemRenderTarget target, ref ItemRenderInfo renderinfo)
         {
@@ -229,17 +220,17 @@ namespace canjewelry.src.blocks
                 return;
             }
             string variant = this.Variant["metal"];
-            string key = "canjewelry:pan-filled-" + blockMaterialCode + target.ToString() + variant;
+            string key = FilledMeshPrefix + blockMaterialCode + target.ToString() + variant;
             renderinfo.ModelRef = ObjectCacheUtil.GetOrCreate<MultiTextureMeshRef>(capi, key, delegate
             {
                 AssetLocation shapeloc = new AssetLocation("canjewelry:shapes/block/filled.json");
                 Shape shape = Vintagestory.API.Common.Shape.TryGet(capi, shapeloc);
                 Block block = capi.World.GetBlock(new AssetLocation(blockMaterialCode));
-                this.AtlasSize = capi.BlockTextureAtlas.Size;
-                this.matTexPosition = GetMaterialTexPos(capi, block);
-                this.ownTextureSource = capi.Tesselator.GetTextureSource(this, 0, false);
+                // Per build: a Block is shared by the whole world.
+                var texSource = new CANTexSource(capi, capi.BlockTextureAtlas, this.Textures, "pan " + this.Code);
+                texSource.Positions["material"] = GetMaterialTexPos(capi, block);
                 MeshData meshdata;
-                capi.Tesselator.TesselateShape("filledpan", shape, out meshdata, this, null, 0, 0, 0, null, null);
+                capi.Tesselator.TesselateShape("filledpan", shape, out meshdata, texSource, null, 0, 0, 0, null, null);
                 return capi.Render.UploadMultiTextureMesh(meshdata);
             });
         }
@@ -666,8 +657,6 @@ namespace canjewelry.src.blocks
         {
             return this.interactions.Append(base.GetHeldInteractionHelp(inSlot));
         }
-        private ITexPositionSource ownTextureSource;
-        private TextureAtlasPosition matTexPosition;
         private ILoadedSound sound;
         private Dictionary<string, CANPanningDrop[]> dropsBySourceMat;
         private WorldInteraction[] interactions;

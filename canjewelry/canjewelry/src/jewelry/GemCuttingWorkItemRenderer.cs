@@ -145,9 +145,9 @@ namespace canjewelry.src.jewelry
 			{
 				return;
 			}
-			// The key CANItemGemCuttingWorkItem caches the mesh under; the bare number never matched it.
-			ObjectCacheUtil.Delete(this.api, "canjewelry:workItemMesh-" + workitemStack.Attributes.GetInt("meshRefId", 0));
-			workitemStack.Attributes.RemoveAttribute("meshRefId");
+			// The held item's mesh is stale now; dispose it, not just forget it.
+			CANItemGemCuttingWorkItem.DropCachedMesh(this.api, workitemStack);
+			workitemStack.Attributes.RemoveAttribute(CANJWConstants.MESH_REF_ID);
 			if (recipeToOutlineVoxels != null)
 			{
 				this.RegenOutlineMesh(recipeToOutlineVoxels, voxels);

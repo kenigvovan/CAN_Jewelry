@@ -29,7 +29,7 @@ namespace canjewelry.src.items
         {
             base.OnLoaded(api);
 
-            ToolModes = ObjectCacheUtil.GetOrCreate(api, "gemChiselToolModes", () =>
+            ToolModes = ObjectCacheUtil.GetOrCreate(api, "canjewelry:gemChiselToolModes", () =>
             {
                 var skillItems = new SkillItem[3] {
                         new SkillItem() {

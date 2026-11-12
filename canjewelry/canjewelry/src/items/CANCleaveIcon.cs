@@ -11,7 +11,7 @@ namespace canjewelry.src.items
     /// </summary>
     public class CANCleaveIcon : Item
     {
-        public const string GemTypeKey = "gemtype";
+        public const string GemTypeKey = CANJWConstants.GEM_TYPE_IN_SOCKET;
 
         private readonly Dictionary<string, MultiTextureMeshRef> meshes = new Dictionary<string, MultiTextureMeshRef>();
 

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using canjewelry.src.utils;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Config;
@@ -15,15 +16,15 @@ namespace canjewelry.src.gui
     {
         public override string ToggleKeyCombinationCode => "canjewelryguide";
 
-        // Wide enough for the five tab captions to fit on one row inside the frame.
-        private const int DialogWidth = 800;
+        // Wide enough for the six tab captions to fit on one row inside the frame.
+        private const int DialogWidth = 940;
         private const int DialogHeight = 500;
         private const int TabsHeight = 30;
 
-        // Tier colours, matching the socket colours used elsewhere in the mod.
-        private const string ColTier1 = "#2FE147";
-        private const string ColTier2 = "#5A7BFF";
-        private const string ColTier3 = "#B45CE0";
+        // Tier colours from the config, as in the tooltip; the old fixed ones when it has none.
+        private static string ColTier1 => CANVtml.TierColor(1) ?? "#2FE147";
+        private static string ColTier2 => CANVtml.TierColor(2) ?? "#5A7BFF";
+        private static string ColTier3 => CANVtml.TierColor(3) ?? "#B45CE0";
         private const string ColHeader = "#FFD98A";
 
         private int currentTab;
@@ -48,7 +49,7 @@ namespace canjewelry.src.gui
             string[] tabNames =
             {
                 G("tab-getting-started"), G("tab-jewelry-sockets"), G("tab-gems-buffs"),
-                G("tab-cutting-styles"), G("tab-panning"),
+                G("tab-cutting-styles"), G("tab-panning"), G("tab-crafts"),
             };
             GuiTab[] tabs = new GuiTab[tabNames.Length];
             for (int i = 0; i < tabNames.Length; i++) tabs[i] = new GuiTab { Name = tabNames[i], DataInt = i };
@@ -115,7 +116,7 @@ namespace canjewelry.src.gui
             if (tab == 2) return BuildGemsComponents();
             if (tab == 4) return BuildPanningComponents();
 
-            string vtml = tab == 3 ? BuildCuttingTab() : BuildGettingStartedTab();
+            string vtml = tab == 3 ? BuildCuttingTab() : tab == 5 ? BuildCraftsTab() : BuildGettingStartedTab();
             return VtmlUtil.Richtextify(capi, vtml, CairoFont.WhiteDetailText());
         }
 
@@ -146,7 +147,7 @@ namespace canjewelry.src.gui
                 // The icon doubles as the gem's tooltip: hovering it shows the usual item info.
                 components.Add(new ItemstackTextComponent(capi, new ItemStack(gemItem), 32, 6, EnumFloat.Inline));
 
-                Text("<font color=\"" + ColHeader + "\"><strong>" + VtmlEscape(GemName(kv.Key)) + "</strong></font><br>");
+                Text(CANVtml.Color("<strong>" + VtmlEscape(GemName(kv.Key)) + "</strong>", ColHeader) + "<br>");
 
                 foreach (string statName in kv.Value)
                 {
@@ -157,9 +158,9 @@ namespace canjewelry.src.gui
                     }
 
                     Text("  " + VtmlEscape(statName)
-                        + "   <font color=\"" + ColTier1 + "\">T1 " + FormatRange(attributes.MainStatValueRange, 1) + "</font>"
-                        + "   <font color=\"" + ColTier2 + "\">T2 " + FormatRange(attributes.MainStatValueRange, 2) + "</font>"
-                        + "   <font color=\"" + ColTier3 + "\">T3 " + FormatRange(attributes.MainStatValueRange, 3) + "</font><br>");
+                        + "   " + CANVtml.Color("T1 " + FormatRange(attributes.MainStatValueRange, 1), ColTier1)
+                        + "   " + CANVtml.Color("T2 " + FormatRange(attributes.MainStatValueRange, 2), ColTier2)
+                        + "   " + CANVtml.Color("T3 " + FormatRange(attributes.MainStatValueRange, 3), ColTier3) + "<br>");
 
                     if (attributes.PossibleSecondaryStats == null || attributes.PossibleSecondaryStats.Count == 0) continue;
 
@@ -167,9 +168,9 @@ namespace canjewelry.src.gui
                     // printed, since a static dialog has nowhere to hover.
                     Text("  " + VtmlEscape(G("col-secondary")) + ": " + VtmlEscape(string.Join(", ", attributes.PossibleSecondaryStats)) + "<br>"
                         + "  " + VtmlEscape(G("gems-secondary-range"))
-                        + " <font color=\"" + ColTier1 + "\">" + FormatRange(attributes.SecondaryStatValueRange, 1) + "</font>"
-                        + " / <font color=\"" + ColTier2 + "\">" + FormatRange(attributes.SecondaryStatValueRange, 2) + "</font>"
-                        + " / <font color=\"" + ColTier3 + "\">" + FormatRange(attributes.SecondaryStatValueRange, 3) + "</font><br>");
+                        + " " + CANVtml.Color(FormatRange(attributes.SecondaryStatValueRange, 1), ColTier1)
+                        + " / " + CANVtml.Color(FormatRange(attributes.SecondaryStatValueRange, 2), ColTier2)
+                        + " / " + CANVtml.Color(FormatRange(attributes.SecondaryStatValueRange, 3), ColTier3) + "<br>");
                 }
                 Text("<br>");
             }
@@ -208,36 +209,56 @@ namespace canjewelry.src.gui
             void Text(string vtml) => components.AddRange(VtmlUtil.Richtextify(capi, vtml, font));
             void Icon(Item item) => components.Add(new ItemstackTextComponent(capi, new ItemStack(item), 32, 6, EnumFloat.Inline));
 
-            Text("<font color=\"" + ColHeader + "\"><strong>" + VtmlEscape(G("section-simple-jewelry")) + "</strong></font><br>"
-                // Without this the rows read as "Ring: 1 - 1" and the numbers mean nothing.
-                + "<font color=\"#B0B0B0\">" + VtmlEscape(G("col-name") + " - " + G("col-sockets") + " - " + G("col-slot-tiers")) + "</font><br>");
+            // The rows say what their numbers are themselves ("2 sockets, tiers 1, 1, up to 1.5 ct");
+            // what the tiers and the total are for is told once, here.
+            Text(CANVtml.Color(VtmlEscape(G("jewelry-carats-hint")), "#B0B0B0") + "<br><br>"
+                + CANVtml.Color("<strong>" + VtmlEscape(G("section-simple-jewelry")) + "</strong>", ColHeader) + "<br>");
 
-            // Metal-scaled pieces are listed separately below, since their sockets vary by metal.
-            var customCodes = new HashSet<string>();
-            if (cfg != null)
+            // Pieces whose sockets vary by metal or design are listed separately below. The rules
+            // come from the config and from content mods' registered defaults - a brooch's designs
+            // are only in the latter until an admin writes them out.
+            var variantRules = new List<Config.CustomVariantSocketsTiers>();
+            if (cfg != null) variantRules.AddRange(cfg.custom_variants_sockets_tiers.Where(r => r?.ItemCode != null));
+            foreach (var rule in api.CANJewelryRegistry.ExtraVariantSockets)
             {
-                foreach (var cvst in cfg.custom_variants_sockets_tiers) customCodes.Add(ItemKey(cvst.ItemCode));
+                if (rule?.ItemCode != null && !variantRules.Any(r => r.ItemCode == rule.ItemCode)) variantRules.Add(rule);
             }
+            var customCodes = new HashSet<string>();
+            foreach (var cvst in variantRules) customCodes.Add(ItemKey(cvst.ItemCode));
 
+            // One row per item and distinct socket layout: variants that differ (a fang pendant and a
+            // five-disc necklace) get a row each under their own name, the left and the right ring
+            // of the same layout share one.
             var rows = new List<(Item Item, string Label, int Sockets, int[] Tiers)>();
             var seen = new HashSet<string>();
+            var layoutsPerKey = new Dictionary<string, int>();
+            var found = new List<(Item Item, string Key, int Sockets, int[] Tiers)>();
             foreach (Item item in capi.World.Items)
             {
                 if (item?.Code == null || item.Code.Domain != "canjewelry" || item.Attributes == null) continue;
 
-                int sockets = item.Attributes[CANJWConstants.SOCKETS_NUMBER_STRING].AsInt(0);
+                int[] tiers = item.Attributes[CANJWConstants.SOCKETS_TIERS_STRING].AsArray<int>(null);
+                // A piece may give only its tiers (a pendant: "cansocketstiers": [2]) - one socket each.
+                int sockets = item.Attributes[CANJWConstants.SOCKETS_NUMBER_STRING].AsInt(tiers?.Length ?? 0);
                 if (sockets <= 0) continue;
 
                 string key = item.Code.FirstCodePart();
-                if (customCodes.Contains(key) || !seen.Add(key)) continue;
+                if (customCodes.Contains(key)) continue;
 
-                int[] tiers = item.Attributes[CANJWConstants.SOCKETS_TIERS_STRING].AsArray<int>(null);
                 if (tiers == null || tiers.Length == 0)
                 {
                     tiers = new int[sockets];
                     for (int i = 0; i < sockets; i++) tiers[i] = 1;
                 }
-                rows.Add((item, PrettyItemLabel(item.Code.ToString()), sockets, tiers));
+                string layout = key + "|" + sockets + "|" + FormatTiers(tiers) + "|" + BudgetText(new ItemStack(item));
+                if (!seen.Add(layout)) continue;
+                layoutsPerKey[key] = layoutsPerKey.TryGetValue(key, out int n) ? n + 1 : 1;
+                found.Add((item, key, sockets, tiers));
+            }
+            foreach (var f in found)
+            {
+                string label = layoutsPerKey[f.Key] > 1 ? new ItemStack(f.Item).GetName() : PrettyItemLabel(f.Item.Code.ToString());
+                rows.Add((f.Item, label, f.Sockets, f.Tiers));
             }
             rows.Sort((a, b) =>
             {
@@ -248,36 +269,83 @@ namespace canjewelry.src.gui
             foreach (var row in rows)
             {
                 Icon(row.Item);
-                Text(VtmlEscape(row.Label + ": " + row.Sockets + " - " + FormatTiers(row.Tiers)) + "<br>");
+                Text(VtmlEscape(Lang.Get("canjewelry:guide-cvst-row", row.Label, row.Sockets, FormatTiers(row.Tiers))
+                    + BudgetText(new ItemStack(row.Item))) + "<br>");
             }
 
-            if (cfg != null && cfg.custom_variants_sockets_tiers.Count > 0)
+            if (variantRules.Count > 0)
             {
-                Text("<br><font color=\"" + ColHeader + "\"><strong>" + VtmlEscape(G("section-metal-scaled-jewelry")) + "</strong></font><br>"
-                    + "<font color=\"#B0B0B0\">" + VtmlEscape(G("col-socket-metal") + " - " + G("col-sockets") + " - " + G("col-slot-tiers")) + "</font><br>");
+                Text("<br>" + CANVtml.Color("<strong>" + VtmlEscape(G("section-metal-scaled-jewelry")) + "</strong>", ColHeader) + "<br>");
 
-                foreach (var cvst in cfg.custom_variants_sockets_tiers)
+                foreach (var cvst in variantRules)
                 {
                     // The config code carries wildcards, so the icon comes from any resolved variant.
                     Item[] variants = capi.World.SearchItems(new AssetLocation(cvst.ItemCode + "-*"));
                     if (variants != null && variants.Length > 0) Icon(variants[0]);
 
-                    Text("<font color=\"" + ColHeader + "\">" + VtmlEscape(PrettyItemLabel(cvst.ItemCode)) + "</font><br>");
+                    string budget = variants != null && variants.Length > 0 ? BudgetText(new ItemStack(variants[0])) : "";
+                    Text(CANVtml.Color(VtmlEscape(PrettyItemLabel(cvst.ItemCode) + budget), ColHeader) + "<br>");
                     if (cvst.SocketTiers == null) continue;
 
                     foreach (var kv in cvst.SocketTiers)
                     {
                         Text(VtmlEscape("  " + Lang.Get("canjewelry:guide-cvst-row",
-                            Lang.Get("game:material-" + kv.Key).Trim(), kv.Value.Length, FormatTiers(kv.Value))) + "<br>");
+                            VariantLabel(cvst.ItemCode, kv.Key), kv.Value.Length, FormatTiers(kv.Value))) + "<br>");
                     }
                 }
             }
 
-            Text("<br><font color=\"" + ColTier1 + "\">" + VtmlEscape(Lang.Get("canjewelry:guide-tier-hint-1", TierMetals(1))) + "</font><br>"
-                + "<font color=\"" + ColTier2 + "\">" + VtmlEscape(Lang.Get("canjewelry:guide-tier-hint-2", TierMetals(2))) + "</font><br>"
-                + "<font color=\"" + ColTier3 + "\">" + VtmlEscape(Lang.Get("canjewelry:guide-tier-hint-3", TierMetals(3))) + "</font><br>");
+            Text("<br>" + CANVtml.Color(VtmlEscape(Lang.Get("canjewelry:guide-tier-hint-1", TierMetals(1))), ColTier1) + "<br>"
+                + CANVtml.Color(VtmlEscape(Lang.Get("canjewelry:guide-tier-hint-2", TierMetals(2))), ColTier2) + "<br>"
+                + CANVtml.Color(VtmlEscape(Lang.Get("canjewelry:guide-tier-hint-3", TierMetals(3))), ColTier3) + "<br>");
 
             return components.ToArray();
+        }
+
+        /// <summary>
+        /// Carving, luster and tarnish, with the numbers read from the config so the guide says
+        /// what the server actually does. Carving is told only when carved pieces exist: the pieces
+        /// come from a content mod, the core only carries the mechanics.
+        /// </summary>
+        private string BuildCraftsTab()
+        {
+            var cfg = canjewelry.config;
+            var sb = new StringBuilder();
+
+            if (capi.World.GetItem(new AssetLocation("canjewelry:cancarving-fang")) != null)
+            {
+                Header(sb, G("carving-title"));
+                Body(sb, G("carving-body"));
+
+                float LusterAt(int stage) => utils.CANCarving.LusterAfterStage(cfg?.Carving, stage);
+                Header(sb, G("luster-title"));
+                Body(sb, Lang.Get("canjewelry:guide-luster-body",
+                    (int)Math.Round(LusterAt(1) * 100), (int)Math.Round(LusterAt(2) * 100),
+                    cfg?.grinderStage1Counter ?? 10, cfg?.grinderStage2Counter ?? 20,
+                    (int)Math.Round((cfg?.Carving?.LusterBuffMin ?? 0.85f) * 100)));
+            }
+
+            Header(sb, G("tarnish-title"));
+            var tarnish = cfg?.Tarnish;
+            if (tarnish == null || !tarnish.Enabled)
+            {
+                Body(sb, G("tarnish-off"));
+            }
+            else
+            {
+                Body(sb, Lang.Get("canjewelry:guide-tarnish-body", (int)Math.Round(tarnish.MaxBuffPenalty * 100)), false);
+                foreach (var kv in (tarnish.DaysToFullByMetal ?? new Dictionary<string, float>()).Where(kv => kv.Value > 0).OrderBy(kv => kv.Value))
+                {
+                    Line(sb, Lang.Get("canjewelry:guide-tarnish-row", LangOr("game:material-" + kv.Key, kv.Key).Trim(), kv.Value), "#C8C8C8");
+                }
+                sb.Append("<br>");
+                Body(sb, G("tarnish-others"));
+                Body(sb, G("tarnish-cloth"));
+            }
+
+            Header(sb, G("table-title"));
+            Body(sb, G("table-body"));
+            return sb.ToString();
         }
 
         private string BuildCuttingTab()
@@ -354,7 +422,7 @@ namespace canjewelry.src.gui
                 if (rows.Count == 0) continue;
 
                 AddOreIcon(components, ore.Key);
-                Text("<font color=\"" + ColHeader + "\"><strong>" + VtmlEscape(OreName(ore.Key)) + "</strong></font><br>");
+                Text(CANVtml.Color("<strong>" + VtmlEscape(OreName(ore.Key)) + "</strong>", ColHeader) + "<br>");
 
                 foreach (var row in rows)
                 {
@@ -369,7 +437,7 @@ namespace canjewelry.src.gui
             {
                 if (!kv.Value.Any(d => d?.Code != null && capi.World.GetItem(d.Code) != null)) continue;
 
-                Text("<font color=\"" + ColHeader + "\">" + VtmlEscape(kv.Key) + "</font><br>  ");
+                Text(CANVtml.Color(VtmlEscape(kv.Key), ColHeader) + "<br>  ");
                 AddDropIcons(components, kv.Value, font);
                 Text("<br><br>");
             }
@@ -424,8 +492,7 @@ namespace canjewelry.src.gui
 
         private static void Header(StringBuilder sb, string text)
         {
-            sb.Append("<br><font color=\"").Append(ColHeader).Append("\"><strong>")
-              .Append(VtmlEscape(text)).Append("</strong></font><br>");
+            sb.Append("<br>").Append(CANVtml.Color("<strong>" + VtmlEscape(text) + "</strong>", ColHeader)).Append("<br>");
         }
 
         private static void Body(StringBuilder sb, string text, bool spaceAfter = true)
@@ -436,7 +503,7 @@ namespace canjewelry.src.gui
 
         private static void Line(StringBuilder sb, string text, string color)
         {
-            sb.Append("<font color=\"").Append(color).Append("\">").Append(VtmlEscape(text)).Append("</font><br>");
+            sb.Append(CANVtml.Color(VtmlEscape(text), color)).Append("<br>");
         }
 
         // Guide text comes from lang files and may legitimately contain angle brackets, which
@@ -486,7 +553,7 @@ namespace canjewelry.src.gui
             foreach (Item item in capi.World.SearchItems(new AssetLocation("canjewelry:gem-rough-*")))
             {
                 if (item?.Attributes == null) continue;
-                int tier = item.Attributes["canGemType"].AsInt(0);
+                int tier = item.Attributes[CANJWConstants.GEM_TIER].AsInt(0);
                 if (tier <= 0 || tierSizes.ContainsKey(tier)) continue;
 
                 string quality = item.Variant?["quality"];
@@ -520,6 +587,26 @@ namespace canjewelry.src.gui
             if (!string.IsNullOrWhiteSpace(value) && value != key) return Capitalize(value.Trim());
 
             return Capitalize(baseKey.StartsWith("can") ? baseKey.Substring(3) : baseKey);
+        }
+
+        // ", up to 1.5 ct in total" - the jewelry's own carat limit as the game applies it (its
+        // type's cancaratbudget, else the config); empty when there is none or limits are off.
+        private static string BudgetText(ItemStack stack)
+        {
+            float? budget = utils.CANGemAppraisal.BudgetOf(canjewelry.config?.GemCarats, stack);
+            return budget == null ? "" : Lang.Get("canjewelry:guide-budget-suffix", cb.CANGemAppraisalCB.FormatCarats(budget.Value));
+        }
+
+        // A rule's value is a metal (rings, coronets) or a design (brooches, torcs): the design's
+        // item name when there is one ("itemname-canbrooch-quatrefoil"), else the metal's.
+        private static string VariantLabel(string itemCode, string value)
+        {
+            if (value == "*") return G("variant-other");
+            int colon = itemCode.IndexOf(':');
+            string domain = colon >= 0 ? itemCode.Substring(0, colon) : "canjewelry";
+            string design = domain + ":itemname-" + ItemKey(itemCode) + "-" + value;
+            if (Lang.HasTranslation(design)) return Lang.Get(design);
+            return LangOr("game:material-" + value, value).Trim();
         }
 
         private static string ItemKey(string itemCode)

@@ -35,6 +35,12 @@ namespace canjewelry.src.render
         /// </summary>
         public readonly Dictionary<string, AssetLocation> Overrides = new Dictionary<string, AssetLocation>();
 
+        /// <summary>Texture codes answered with a position already in the atlas. Looked at first.</summary>
+        public readonly Dictionary<string, TextureAtlasPosition> Positions = new Dictionary<string, TextureAtlasPosition>();
+
+        /// <summary>Alpha test used when a texture has to be inserted into the atlas.</summary>
+        public float AlphaTest { get; set; }
+
         /// <param name="atlas">Where the textures are inserted — the block atlas for anything drawn
         /// in the world, the item atlas for anything drawn as an item.</param>
         /// <param name="fallback">The textures of the block or item being drawn, consulted for codes
@@ -55,9 +61,14 @@ namespace canjewelry.src.render
         {
             get
             {
+                if (Positions.TryGetValue(textureCode, out TextureAtlasPosition ready) && ready != null)
+                {
+                    return ready;
+                }
+
                 if (Overrides.TryGetValue(textureCode, out AssetLocation overridden))
                 {
-                    return GetOrInsert(overridden);
+                    return GetOrInsert(capi, atlas, overridden, forLogging, AlphaTest);
                 }
 
                 AssetLocation texturePath = null;
@@ -72,7 +83,7 @@ namespace canjewelry.src.render
                     }
                 }
 
-                return GetOrInsert(texturePath);
+                return GetOrInsert(capi, atlas, texturePath, forLogging, AlphaTest);
             }
         }
 
@@ -82,7 +93,8 @@ namespace canjewelry.src.render
         /// not in the atlas already.
         /// </summary>
         // Never returns null: the tesselator throws on a missing texture instead of skipping it.
-        private TextureAtlasPosition GetOrInsert(AssetLocation texturePath)
+        public static TextureAtlasPosition GetOrInsert(ICoreClientAPI capi, ITextureAtlasAPI atlas,
+            AssetLocation texturePath, string forLogging, float alphaTest = 0f)
         {
             if (texturePath == null)
             {
@@ -101,8 +113,8 @@ namespace canjewelry.src.render
                 return atlas.UnknownTexturePosition;
             }
 
-            atlas.GetOrInsertTexture(texturePath, out int _, out texPos, () => asset.ToBitmap(capi));
-            return texPos;
+            atlas.GetOrInsertTexture(texturePath, out int _, out texPos, () => asset.ToBitmap(capi), alphaTest);
+            return texPos ?? atlas.UnknownTexturePosition;
         }
     }
 }

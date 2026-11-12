@@ -20,7 +20,6 @@ namespace canjewelry.src.utils
         // and the long form made up a third of the whole config file. Anything that sets a
         // stack size, attributes, a stat modifier, a perk gate or a non trivial chance
         // distribution still round-trips through the full object form.
-        private const char COMPACT_SEPARATOR = ' ';
 
         public override void WriteJson(JsonWriter writer, CANPanningDrop value, JsonSerializer serializer)
         {
@@ -55,11 +54,10 @@ namespace canjewelry.src.utils
             NatFloat chance = value.Chance;
             if (chance == null || chance.var != 0f || chance.offset != 0f || chance.dist != EnumDistribution.UNIFORM) return false;
 
-            // A code with whitespace in it could not be split back apart.
             string code = value.Code.ToString();
-            if (code.IndexOf(COMPACT_SEPARATOR) >= 0) return false;
+            if (!CompactCodeChance.CanWrite(code)) return false;
 
-            writer.WriteValue(code + COMPACT_SEPARATOR + chance.avg.ToString(CultureInfo.InvariantCulture));
+            writer.WriteValue(CompactCodeChance.Format(code, chance.avg.ToString(CultureInfo.InvariantCulture)));
             return true;
         }
 
@@ -102,23 +100,7 @@ namespace canjewelry.src.utils
         /// <summary>Parses the "code chance" short form, e.g. "canjewelry:gem-rough-normal-diamond 0.2".</summary>
         private static CANPanningDrop ReadCompact(string raw)
         {
-            string text = raw?.Trim();
-            if (string.IsNullOrEmpty(text)) throw new JsonException("[canjewelry] empty panning drop entry");
-
-            int split = text.LastIndexOf(COMPACT_SEPARATOR);
-            if (split <= 0 || split == text.Length - 1)
-            {
-                throw new JsonException(string.Format(
-                    "[canjewelry] panning drop \"{0}\" is not in the \"code chance\" form, e.g. \"canjewelry:gem-rough-normal-diamond 0.2\"", raw));
-            }
-
-            string code = text.Substring(0, split).TrimEnd();
-            string chanceText = text.Substring(split + 1).TrimStart();
-            if (!float.TryParse(chanceText, NumberStyles.Float, CultureInfo.InvariantCulture, out float chance))
-            {
-                throw new JsonException(string.Format(
-                    "[canjewelry] panning drop \"{0}\" has an unparseable chance \"{1}\"", raw, chanceText));
-            }
+            CompactCodeChance.Parse(raw, "panning drop", "canjewelry:gem-rough-normal-diamond 0.2", out string code, out float chance);
 
             return new CANPanningDrop
             {
@@ -129,7 +111,6 @@ namespace canjewelry.src.utils
             };
         }
 
-        private static JToken CI(JObject o, string key) =>
-            o.GetValue(key, StringComparison.OrdinalIgnoreCase);
+        private static JToken CI(JObject o, string key) => CompactCodeChance.CI(o, key);
     }
 }

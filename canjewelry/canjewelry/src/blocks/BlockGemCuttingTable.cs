@@ -17,9 +17,46 @@ using Vintagestory.GameContent;
 
 namespace canjewelry.src.blocks
 {
-    public class BlockGemCuttingTable : Block
+    public class BlockGemCuttingTable : Block, IHandBookPageCodeProvider
     {
         WorldInteraction[] interactions;
+
+        // Stone, metal and cloth are stack attributes, and the handbook makes a page per creative
+        // stack and lists only recipes whose output's attributes all match that page's - a table
+        // recipe also names its cloth, which no creative stack has, so none showed at all. They are
+        // left out of the comparison, and every table leads to the first creative stack's page.
+        private static readonly string[] MaterialAttrs = { "stone", "metal", MatAttr };
+
+        public override bool Satisfies(ItemStack thisStack, ItemStack otherStack)
+        {
+            if (thisStack?.Collectible != this || otherStack?.Collectible != this) return base.Satisfies(thisStack, otherStack);
+            ITreeAttribute mine = thisStack.Attributes.Clone(), theirs = otherStack.Attributes.Clone();
+            foreach (string attr in MaterialAttrs)
+            {
+                mine.RemoveAttribute(attr);
+                theirs.RemoveAttribute(attr);
+            }
+            return mine.IsSubSetOf(api.World, theirs);
+        }
+
+        // The same for Equals, which the handbook's "Ingredient for" uses to drop repeats: without
+        // it every stone, metal and cloth a recipe allows was listed as a table of its own. Tables
+        // never stack (maxStackSize 1), so two tables of different materials are never merged.
+        public override bool Equals(ItemStack thisStack, ItemStack otherStack, params string[] ignoreAttributeSubTrees)
+        {
+            if (thisStack?.Collectible != this || otherStack?.Collectible != this || MaxStackSize > 1)
+            {
+                return base.Equals(thisStack, otherStack, ignoreAttributeSubTrees);
+            }
+            string[] ignored = (ignoreAttributeSubTrees ?? Array.Empty<string>()).Concat(MaterialAttrs).ToArray();
+            return base.Equals(thisStack, otherStack, ignored);
+        }
+
+        public string HandbookPageCodeForStack(IWorldAccessor world, ItemStack stack)
+        {
+            ItemStack pageStack = CreativeInventoryStacks?.FirstOrDefault()?.Stacks?.FirstOrDefault()?.ResolvedItemstack;
+            return pageStack == null ? null : GuiHandbookItemStackPage.PageCodeForStack(pageStack);
+        }
 
         /// <summary>The table's shape. Its top is at <see cref="BlockEntityGemCuttingTable.TopY"/>.</summary>
         public const string ShapePath = "canjewelry:shapes/block/gemcuttingtable_v2.json";
@@ -30,14 +67,26 @@ namespace canjewelry.src.blocks
         /// whole world, while this is asked from the render thread and from chunk tesselation alike,
         /// and the dictionary this replaces was a field on that shared object.
         /// </summary>
-        private CANTexSource TexSource(ICoreClientAPI capi, string stoneType, string metalType)
+        private CANTexSource TexSource(ICoreClientAPI capi, string stoneType, string metalType, string matColor)
         {
             var source = new CANTexSource(capi, capi.BlockTextureAtlas, this.Textures,
                 "gem cutting table " + this.Code);
             source.Overrides["granite"] = new AssetLocation("game:block/stone/polishedrock/" + stoneType + ".png");
             source.Overrides["iron"] = new AssetLocation("game:block/metal/sheet/" + metalType + "1.png");
+            source.Overrides["mat"] = MatTexture(matColor);
             return source;
         }
+
+        /// <summary>
+        /// The cloth on the table top, a "mat" attribute set by the recipe from the cloth it was made
+        /// with. Tables from before it have none and keep the green they always had.
+        /// </summary>
+        public const string MatAttr = "mat";
+        public const string DefaultMat = "green";
+
+        /// <summary>Plain cloth is "normal" among the game's cloth block textures.</summary>
+        public static AssetLocation MatTexture(string color)
+            => new AssetLocation("game:block/cloth/basic/" + (string.IsNullOrEmpty(color) ? DefaultMat : color == "plain" ? "normal" : color) + ".png");
         public override void OnLoaded(ICoreAPI api)
         {
             base.OnLoaded(api);
@@ -117,8 +166,10 @@ namespace canjewelry.src.blocks
             List<JsonItemStack> stacks = new List<JsonItemStack>();
             Dictionary<string, string[]> vg = this.Attributes["variantGroups"].AsObject<Dictionary<string, string[]>>(null);
 
-            string[] metals = vg["metal"][..Math.Min(2, vg["metal"].Length)];
-            string[] stones = vg["stone"][..Math.Min(2, vg["stone"].Length)];
+            // One table: the metal, stone and cloth come from the recipe, and every extra stack here
+            // was one more identical page in the handbook.
+            string[] metals = vg["metal"][..Math.Min(1, vg["metal"].Length)];
+            string[] stones = vg["stone"][..Math.Min(1, vg["stone"].Length)];
             foreach (string metal in metals) 
             {
                 foreach (string stone in stones)
@@ -235,6 +286,7 @@ namespace canjewelry.src.blocks
             {
                 if (be.stoneType != null) stack.Attributes.SetString("stone", be.stoneType);
                 if (be.metalType != null) stack.Attributes.SetString("metal", be.metalType);
+                if (be.matColor != null && be.matColor != DefaultMat) stack.Attributes.SetString(MatAttr, be.matColor);
             }
             return stack;
         }
@@ -264,16 +316,25 @@ namespace canjewelry.src.blocks
 
             string stoneType = itemstack.Attributes.GetString("stone", "granite");
             string metalType = itemstack.Attributes.GetString("metal", "copper");
+            string matColor = itemstack.Attributes.GetString(MatAttr, DefaultMat);
 
             // Under our own key: a bare "granitecopper" is a name any other mod could use for its
             // own mesh in the same shared cache.
-            string key = "canjewelry:gemcuttingtable-" + stoneType + "-" + metalType;
+            string key = HeldMeshPrefix + stoneType + "-" + metalType + "-" + matColor;
             renderinfo.ModelRef = ObjectCacheUtil.GetOrCreate(capi, key, delegate
             {
                 Shape shape = Vintagestory.API.Common.Shape.TryGet(capi, ShapePath);
-                MeshData meshdata = GenMesh(capi, shape, null, TexSource(capi, stoneType, metalType));
+                MeshData meshdata = GenMesh(capi, shape, null, TexSource(capi, stoneType, metalType, matColor));
                 return capi.Render.UploadMultiTextureMesh(meshdata);
             });
+        }
+
+        private const string HeldMeshPrefix = "canjewelry:gemcuttingtable-";
+
+        public override void OnUnloaded(ICoreAPI api)
+        {
+            if (api.Side == EnumAppSide.Client) MeshRefLru.DisposeCachedByPrefix(api, HeldMeshPrefix);
+            base.OnUnloaded(api);
         }
     }
 }

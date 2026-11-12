@@ -43,7 +43,6 @@ namespace canjewelry.src.blocks
         {
             List<JsonItemStack> stacks = new List<JsonItemStack>();
             Dictionary<string, string[]> vg = this.Attributes["variantGroups"].AsObject<Dictionary<string, string[]>>(null);
-            Random r = new Random();
 
             string[] woodType = vg["woodType"][0..2];
             foreach (string loop in woodType)

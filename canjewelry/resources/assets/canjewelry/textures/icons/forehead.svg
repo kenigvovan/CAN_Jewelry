@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg width="64mm" height="64mm" viewBox="0 0 64 64" version="1.1" xmlns="http://www.w3.org/2000/svg">
+  <!-- Forehead slot: a head with a chain across the brow and a drop in the middle. -->
+  <path style="fill:#000000;fill-rule:evenodd" d="M 32,8 C 18.7,8 9,18.5 9,32 9,45.5 18.7,58 32,58 45.3,58 55,45.5 55,32 55,18.5 45.3,8 32,8 Z M 32,12.5 C 42.6,12.5 50.5,21 50.5,32 50.5,43 42.6,53.5 32,53.5 21.4,53.5 13.5,43 13.5,32 13.5,21 21.4,12.5 32,12.5 Z" />
+  <path style="fill:#000000" d="M 12,25 C 18,20.5 25,18.5 32,18.5 39,18.5 46,20.5 52,25 L 51,27.2 C 45.5,23.2 39,21.2 32,21.2 25,21.2 18.5,23.2 13,27.2 Z" />
+  <path style="fill:#000000" d="M 32,21 L 37,28 32,35 27,28 Z" />
+</svg>

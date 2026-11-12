@@ -119,7 +119,18 @@ namespace canjewelry.src.inventories
             {
                 EnumCharacterAdditionalJewelryDressType.LeftPalm,
                 "canjewelry:palm-left"
-            }
+            },
+            { EnumCharacterAdditionalJewelryDressType.Forehead, "canjewelry:forehead" },
+            { EnumCharacterAdditionalJewelryDressType.LowerTorso, "canjewelry:waist" },
+            { EnumCharacterAdditionalJewelryDressType.LeftAnkle, "canjewelry:ankle-left" },
+            { EnumCharacterAdditionalJewelryDressType.RightAnkle, "canjewelry:ankle-right" },
+            { EnumCharacterAdditionalJewelryDressType.Hair, "canjewelry:hair" },
+            { EnumCharacterAdditionalJewelryDressType.LeftArm, "canjewelry:arm-left" },
+            { EnumCharacterAdditionalJewelryDressType.RightArm, "canjewelry:arm-right" },
+            { EnumCharacterAdditionalJewelryDressType.LeftWrist, "canjewelry:wrist-left" },
+            { EnumCharacterAdditionalJewelryDressType.RightWrist, "canjewelry:wrist-right" },
+            { EnumCharacterAdditionalJewelryDressType.LeftFoot, "canjewelry:foot-left" },
+            { EnumCharacterAdditionalJewelryDressType.RightFoot, "canjewelry:foot-right" }
         };
     }
 }

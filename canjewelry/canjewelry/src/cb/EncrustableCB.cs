@@ -40,67 +40,12 @@ namespace canjewelry.src.CB
         /// </summary>
         private const string GemMeshRefsCache = "canjewelryGemMeshRefs";
 
-        private static GemMeshCache GemMeshRefs(ICoreClientAPI capi)
-            => ObjectCacheUtil.GetOrCreate(capi, GemMeshRefsCache, () => new GemMeshCache());
+        // Every entry is a mesh on the graphics card and the key is item plus gems, so a player
+        // trying gems on would otherwise fill the card for the rest of the session.
+        private const int GemMeshCapacity = 256;
 
-        /// <summary>
-        /// The built composites, kept to a ceiling. Every entry is a mesh on the graphics card and
-        /// the key is item plus gems, so a player trying gems on would otherwise fill the card for
-        /// the rest of the session. Least recently drawn is evicted first.
-        /// </summary>
-        private class GemMeshCache
-        {
-            private const int Capacity = 256;
-
-            private readonly Dictionary<string, MultiTextureMeshRef> meshes
-                = new Dictionary<string, MultiTextureMeshRef>();
-
-            // Most recently used at the front.
-            private readonly LinkedList<string> order = new LinkedList<string>();
-            private readonly Dictionary<string, LinkedListNode<string>> nodes
-                = new Dictionary<string, LinkedListNode<string>>();
-
-            public bool TryGet(string key, out MultiTextureMeshRef meshref)
-            {
-                if (!meshes.TryGetValue(key, out meshref)) return false;
-
-                if (nodes.TryGetValue(key, out var node))
-                {
-                    order.Remove(node);
-                    order.AddFirst(node);
-                }
-                return true;
-            }
-
-            public void Put(string key, MultiTextureMeshRef meshref)
-            {
-                if (meshes.TryGetValue(key, out MultiTextureMeshRef previous) && previous != meshref)
-                {
-                    previous?.Dispose();
-                }
-
-                meshes[key] = meshref;
-                if (nodes.TryGetValue(key, out var node)) order.Remove(node);
-                nodes[key] = order.AddFirst(key);
-
-                while (meshes.Count > Capacity && order.Last != null)
-                {
-                    string evicted = order.Last.Value;
-                    order.RemoveLast();
-                    nodes.Remove(evicted);
-                    if (meshes.TryGetValue(evicted, out MultiTextureMeshRef stale)) stale?.Dispose();
-                    meshes.Remove(evicted);
-                }
-            }
-
-            public void DisposeAll()
-            {
-                foreach (var meshref in meshes.Values) meshref?.Dispose();
-                meshes.Clear();
-                order.Clear();
-                nodes.Clear();
-            }
-        }
+        private static MeshRefLru GemMeshRefs(ICoreClientAPI capi)
+            => ObjectCacheUtil.GetOrCreate(capi, GemMeshRefsCache, () => new MeshRefLru(GemMeshCapacity));
 
         /// <summary>
         /// The gems this stack would show, judged by the stack alone — no player setting enters
@@ -239,7 +184,7 @@ namespace canjewelry.src.CB
             string key = CANGemMeshBuilder.CacheKey(itemstack, visualTarget, gems);
 
             var meshrefs = GemMeshRefs(capi);
-            if (!meshrefs.TryGet(key, out MultiTextureMeshRef meshref) || meshref == null || meshref.Disposed)
+            if (!meshrefs.TryGet(key, out MultiTextureMeshRef meshref))
             {
                 MeshData mesh = CANGemMeshBuilder.BuildComposite(capi, itemstack, visualTarget, gems);
                 // No pose, no shape, no base mesh - leave the item looking as it did rather than
@@ -260,6 +205,8 @@ namespace canjewelry.src.CB
         {
             base.OnUnloaded(api);
             ClearMeshCache(api);
+            // Static, so it would outlive the world; GL objects are only touched on the client.
+            if (api.Side == EnumAppSide.Client) CANGemShapeMeshCache.Clear();
         }
 
         /// <summary>
@@ -269,8 +216,7 @@ namespace canjewelry.src.CB
         /// </summary>
         public static void ClearMeshCache(ICoreAPI api)
         {
-            var meshrefs = ObjectCacheUtil.TryGet<GemMeshCache>(api, GemMeshRefsCache);
-            if (meshrefs == null) return;
+            if (!api.ObjectCache.TryGetValue(GemMeshRefsCache, out object cached) || cached is not MeshRefLru meshrefs) return;
 
             meshrefs.DisposeAll();
             ObjectCacheUtil.Delete(api, GemMeshRefsCache);
@@ -337,40 +283,17 @@ namespace canjewelry.src.CB
                         }
 
 
-                        if (!(socketSlot.Itemstack != null && socketSlot.Itemstack.Collectible.Attributes.KeyExists(CANJWConstants.LEVEL_OF_SOSCKET_STRING)))
+                        if (!(socketSlot.Itemstack != null && socketSlot.Itemstack.Collectible.Attributes.KeyExists(CANJWConstants.LEVEL_OF_SOCKET_STRING)))
                         {
                             inventory.TakeLocked = false;
                             return false;
                         }
 
-                        if (encrustable.Itemstack != null && encrustable.Itemstack.Collectible.Attributes.KeyExists(CANJWConstants.SOCKETS_TIERS_STRING))
-                        {
-                            var tiersList = encrustable.Itemstack.Collectible.Attributes[CANJWConstants.SOCKETS_TIERS_STRING].AsArray();
-                            if (tiersList.Count() < tree.GetInt(CANJWConstants.SOCKET_ADDED_NUMBER))
-                            {
-                                inventory.TakeLocked = false;
-                                return false;
-                            }
-
-                            // The tier list and the socket count are two separate item attributes and
-                            // nothing keeps them the same length, so the index is checked against the
-                            // list it indexes rather than against the count.
-                            if (socketNumber >= tiersList.Count())
-                            {
-                                inventory.TakeLocked = false;
-                                return false;
-                            }
-
-                            if (tiersList[socketNumber].AsInt() < socketSlot.Itemstack.Collectible.Attributes[CANJWConstants.LEVEL_OF_SOSCKET_STRING].AsInt())
-                            {
-                                inventory.TakeLocked = false;
-                                return false;
-                            }
-                        }
-
+                        // Only through GetSocketsTiers: the raw cansocketstiers attribute is stale when
+                        // a variant rule is active, and reading it refused sockets the GUI offered.
                         int[] socketsTiersList = GetSocketsTiers(encrustable.Itemstack);
 
-                        if (socketsTiersList == null || socketNumber >= socketsTiersList.Length || socketsTiersList[socketNumber] < socketSlot.Itemstack.Collectible.Attributes[CANJWConstants.LEVEL_OF_SOSCKET_STRING].AsInt())
+                        if (socketsTiersList == null || socketNumber >= socketsTiersList.Length || socketsTiersList[socketNumber] < socketSlot.Itemstack.Collectible.Attributes[CANJWConstants.LEVEL_OF_SOCKET_STRING].AsInt())
                         {
                             inventory.TakeLocked = false;
                             return false;
@@ -380,7 +303,7 @@ namespace canjewelry.src.CB
                         ITreeAttribute socketSlotTree = new TreeAttribute();
                         socketSlotTree.SetInt(CANJWConstants.ENCRUSTED_GEM_SIZE, 0);
                         socketSlotTree.SetString(CANJWConstants.GEM_TYPE_IN_SOCKET, "");
-                        socketSlotTree.SetInt(CANJWConstants.ADDED_SOCKET_TYPE, socketSlot.Itemstack.Collectible.Attributes[CANJWConstants.LEVEL_OF_SOSCKET_STRING].AsInt());
+                        socketSlotTree.SetInt(CANJWConstants.ADDED_SOCKET_TYPE, socketSlot.Itemstack.Collectible.Attributes[CANJWConstants.LEVEL_OF_SOCKET_STRING].AsInt());
                         socketSlotTree.SetString(CANJWConstants.SOCKET_ITEM_CODE, socketSlot.Itemstack.Collectible.Code.ToString());
                         socketSlot.TakeOut(1);
                         socketSlot.MarkDirty();
@@ -402,33 +325,15 @@ namespace canjewelry.src.CB
                         inventory.TakeLocked = false;
                         return false;
                     }
-                    if (!(socketSlot.Itemstack != null && socketSlot.Itemstack.Collectible.Attributes.KeyExists(CANJWConstants.LEVEL_OF_SOSCKET_STRING)))
+                    if (!(socketSlot.Itemstack != null && socketSlot.Itemstack.Collectible.Attributes.KeyExists(CANJWConstants.LEVEL_OF_SOCKET_STRING)))
                     {
                         inventory.TakeLocked = false;
                         return false;
                     }
 
-                    if (encrustable.Itemstack != null && encrustable.Itemstack.Collectible.Attributes.KeyExists(CANJWConstants.SOCKETS_TIERS_STRING))
-                    {
-                        var tiersList = encrustable.Itemstack.Collectible.Attributes[CANJWConstants.SOCKETS_TIERS_STRING].AsArray();
-
-                        // As above: indexed by the socket the client named, so bounds first.
-                        if (socketNumber >= tiersList.Count())
-                        {
-                            inventory.TakeLocked = false;
-                            return false;
-                        }
-
-                        if (tiersList[socketNumber].AsInt() < socketSlot.Itemstack.Collectible.Attributes[CANJWConstants.LEVEL_OF_SOSCKET_STRING].AsInt())
-                        {
-                            inventory.TakeLocked = false;
-                            return false;
-                        }
-                    }
-
                     int[] socketsTiersList = GetSocketsTiers(encrustable.Itemstack);
 
-                    if (socketsTiersList == null || socketNumber >= socketsTiersList.Length || socketsTiersList[socketNumber] < socketSlot.Itemstack.Collectible.Attributes[CANJWConstants.LEVEL_OF_SOSCKET_STRING].AsInt())
+                    if (socketsTiersList == null || socketNumber >= socketsTiersList.Length || socketsTiersList[socketNumber] < socketSlot.Itemstack.Collectible.Attributes[CANJWConstants.LEVEL_OF_SOCKET_STRING].AsInt())
                     {
                         inventory.TakeLocked = false;
                         return false;
@@ -438,7 +343,7 @@ namespace canjewelry.src.CB
 
                     socketSlotTree.SetInt(CANJWConstants.ENCRUSTED_GEM_SIZE, 0);
                     socketSlotTree.SetString(CANJWConstants.GEM_TYPE_IN_SOCKET, "");
-                    socketSlotTree.SetInt(CANJWConstants.ADDED_SOCKET_TYPE, socketSlot.Itemstack.Collectible.Attributes[CANJWConstants.LEVEL_OF_SOSCKET_STRING].AsInt());
+                    socketSlotTree.SetInt(CANJWConstants.ADDED_SOCKET_TYPE, socketSlot.Itemstack.Collectible.Attributes[CANJWConstants.LEVEL_OF_SOCKET_STRING].AsInt());
                     socketSlotTree.SetString(CANJWConstants.SOCKET_ITEM_CODE, socketSlot.Itemstack.Collectible.Code.ToString());
 
                     ITreeAttribute socketEncrusted = new TreeAttribute();
@@ -470,12 +375,12 @@ namespace canjewelry.src.CB
         public static string EncrustRefusal(ItemStack gem, ItemStack jewelry, int socketTier, int socketIndex)
         {
             ITreeAttribute cutGemTree = gem?.Attributes?.GetTreeAttribute(CANJWConstants.CUT_GEM_TREE);
-            if (jewelry == null || cutGemTree == null || !(gem.Collectible.Attributes?["canGemType"].Exists ?? false))
+            if (jewelry == null || cutGemTree == null || !(gem.Collectible.Attributes?[CANJWConstants.GEM_TIER].Exists ?? false))
             {
                 return Lang.Get("canjewelry:jewelerset-not-cut-gem");
             }
             var caratsCfg = canjewelry.config.GemCarats;
-            int size = gem.Collectible.Attributes["canGemType"].AsInt();
+            int size = gem.Collectible.Attributes[CANJWConstants.GEM_TIER].AsInt();
             float carats = CANGemSize.GetCutCarats(cutGemTree, size, caratsCfg);
             if (!CANGemAppraisal.FitsSocket(caratsCfg, socketTier, size, cutGemTree))
             {
@@ -505,7 +410,7 @@ namespace canjewelry.src.CB
             inventory.TakeLocked = true;
             if (encrustable.Itemstack != null && encrustable.Itemstack.Attributes.HasAttribute(CANJWConstants.ITEM_ENCRUSTED_STRING))
             {
-                if (gem_slot.Empty || !gem_slot.Itemstack.Collectible.Attributes.KeyExists("canGemType"))
+                if (gem_slot.Empty || !gem_slot.Itemstack.Collectible.Attributes.KeyExists(CANJWConstants.GEM_TIER))
                 {
                     inventory.TakeLocked = false;
                     return false;
@@ -521,7 +426,7 @@ namespace canjewelry.src.CB
                 {
                     ITreeAttribute treeSocket = tree.GetTreeAttribute("slot" + socket_number);
                     float gemCarats = CANGemSize.GetCutCarats(cutGemTree,
-                        gem_slot.Itemstack.Collectible.Attributes["canGemType"].AsInt(), canjewelry.config.GemCarats);
+                        gem_slot.Itemstack.Collectible.Attributes[CANJWConstants.GEM_TIER].AsInt(), canjewelry.config.GemCarats);
                     int socketTier = treeSocket.GetInt(CANJWConstants.ADDED_SOCKET_TYPE);
                     string refusal = EncrustRefusal(gem_slot.Itemstack, encrustable.Itemstack, socketTier, socket_number);
                     if (refusal != null)
@@ -532,7 +437,6 @@ namespace canjewelry.src.CB
                     }
                     if (!canjewelry.config.TurnOffBuffs)
                     {
-                        int currentMaxDurability = encrustable.Itemstack.Collectible.GetMaxDurability(encrustable.Itemstack);
                         int currentDurability = encrustable.Itemstack.Attributes.GetInt("durability", 0);
                         string[] newBuffNames = (cutGemTree[CANJWConstants.ENCRUSTABLE_BUFFS_NAMES] as StringArrayAttribute).value;
                         float[] newBuffValues = (cutGemTree[CANJWConstants.ENCRUSTABLE_BUFFS_VALUES] as FloatArrayAttribute).value;
@@ -540,22 +444,6 @@ namespace canjewelry.src.CB
                         string[] currentBuffNames = (treeSocket[CANJWConstants.ENCRUSTABLE_BUFFS_NAMES] as StringArrayAttribute)?.value;
                         float[] currentBuffValues = (treeSocket[CANJWConstants.ENCRUSTABLE_BUFFS_VALUES] as FloatArrayAttribute)?.value;
 
-                    
-                        if (currentMaxDurability < 1)
-                        {
-                            if ((newBuffNames?.Contains("candurability") ?? false))
-                            {
-                                Refuse(player, Lang.Get("canjewelry:encrust-no-durability"));
-                                inventory.TakeLocked = false;
-                                return false;
-                            }
-                            else if ((currentBuffNames?.Contains("candurability") ?? false))
-                            {
-                                Refuse(player, Lang.Get("canjewelry:encrust-no-durability"));
-                                inventory.TakeLocked = false;
-                                return false;
-                            }
-                        }
 
                         //Go through current buffs
                         if (currentBuffNames != null)
@@ -566,7 +454,7 @@ namespace canjewelry.src.CB
                                 float tmpValue = currentBuffValues[i];
 
                                 //if it is dur buff then remove it's part
-                                if (tmpName.Equals("candurability"))
+                                if (tmpName.Equals(CANJWConstants.CANDURABILITY_STRING))
                                 {
                                     float currentDurabilityBuffOnTree = tree.TryGetFloat(CANJWConstants.CANDURABILITY_STRING).GetValueOrDefault();
                                     if (currentDurability > 0)
@@ -594,7 +482,7 @@ namespace canjewelry.src.CB
                             string tmpName = newBuffNames[i];
                             float tmpValue = newBuffValues[i];
 
-                            if (tmpName.Equals("candurability"))
+                            if (tmpName.Equals(CANJWConstants.CANDURABILITY_STRING))
                             {
                                 float currentDurabilityBuff = tree.TryGetFloat(CANJWConstants.CANDURABILITY_STRING).GetValueOrDefault();
                                 if (currentDurabilityBuff == 0)
@@ -649,9 +537,9 @@ namespace canjewelry.src.CB
                         }
                     }
                     treeSocket.SetInt(CANJWConstants.GEM_BUFF_TYPE, (int)EnumGemBuffType.STATS_BUFF);
-                    treeSocket.SetInt("size", gem_slot.Itemstack.Collectible.Attributes["canGemType"].AsInt());
+                    treeSocket.SetInt("size", gem_slot.Itemstack.Collectible.Attributes[CANJWConstants.GEM_TIER].AsInt());
                     string gemType = CANGemSize.GemTypeOf(gem_slot.Itemstack.Collectible);
-                    treeSocket.SetString("gemtype", gemType);
+                    treeSocket.SetString(CANJWConstants.GEM_TYPE_IN_SOCKET, gemType);
 
                     treeSocket.SetString(CANJWConstants.CUTTING_TYPE, cutGemTree.GetString(CANJWConstants.CUTTING_TYPE, CANJWConstants.CUTTING_ROUND));
 
@@ -668,14 +556,14 @@ namespace canjewelry.src.CB
                     // be silently lost on encrust→extract, OR — worse — naive reset would let the
                     // player apply phase-1 multipliers a second time.
                     treeSocket.SetBool(CANJWConstants.WAS_GROUND_BEFORE, cutGemTree.GetBool(CANJWConstants.GEM_FULL_PROCESSED, false));
-                    if (gem_slot.Itemstack.Attributes.HasAttribute("cangrindlayerinfo"))
+                    if (gem_slot.Itemstack.Attributes.HasAttribute(CANJWConstants.GRIND_LAYER_INFO))
                     {
-                        treeSocket["savedGrindLayerInfo"] = gem_slot.Itemstack.Attributes["cangrindlayerinfo"].Clone();
+                        treeSocket[CANJWConstants.SAVED_GRIND_LAYER_INFO] = gem_slot.Itemstack.Attributes[CANJWConstants.GRIND_LAYER_INFO].Clone();
                     }
                     else
                     {
                         // Older versions left the previous gem's progress in an emptied socket.
-                        treeSocket.RemoveAttribute("savedGrindLayerInfo");
+                        treeSocket.RemoveAttribute(CANJWConstants.SAVED_GRIND_LAYER_INFO);
                     }
 
                     CANGemVisual.SetGemVisual(encrustable.Itemstack, socket_number, gemType);
@@ -761,7 +649,7 @@ namespace canjewelry.src.CB
                     int currentDurability = encrustable.Itemstack.Attributes.GetInt("durability", 0);
                     for (int i = 0; i < buffNames.Length; i++)
                     {
-                        if (buffNames[i] != "candurability") continue;
+                        if (buffNames[i] != CANJWConstants.CANDURABILITY_STRING) continue;
                         float buffVal = buffValues[i];
                         float treeBuff = tree.TryGetFloat(CANJWConstants.CANDURABILITY_STRING).GetValueOrDefault();
                         if (currentDurability > 0)
@@ -783,7 +671,7 @@ namespace canjewelry.src.CB
                 treeSocket.RemoveAttribute(CANJWConstants.ENCRUSTED_GEM_SIZE);
                 treeSocket.RemoveAttribute(CANJWConstants.CUTTING_TYPE);
                 treeSocket.RemoveAttribute(CANJWConstants.WAS_GROUND_BEFORE);
-                treeSocket.RemoveAttribute("savedGrindLayerInfo");
+                treeSocket.RemoveAttribute(CANJWConstants.SAVED_GRIND_LAYER_INFO);
                 treeSocket.RemoveAttribute("wasExtracted");
                 CANGemAppraisal.RemoveWeight(treeSocket);
                 treeSocket.SetString(CANJWConstants.GEM_TYPE_IN_SOCKET, "");
@@ -1296,7 +1184,7 @@ namespace canjewelry.src.CB
                     return;
                 }
 
-                int gemTier = outstack.Collectible.Attributes["canGemType"].AsInt();
+                int gemTier = outstack.Collectible.Attributes[CANJWConstants.GEM_TIER].AsInt();
 
                 //Main stat buff
                 float buffValue = RollMainValue(buffAttributes, gemTier, carats)
@@ -1409,9 +1297,9 @@ namespace canjewelry.src.CB
 
         public static void ReduceBuffValueBecauseOfMistakes(ItemStack itemStack, float mult)
         {
-            if (itemStack.Attributes.HasAttribute("cutgemtree"))
+            if (itemStack.Attributes.HasAttribute(CANJWConstants.CUT_GEM_TREE))
             {
-                var tree = itemStack.Attributes.GetTreeAttribute("cutgemtree");
+                var tree = itemStack.Attributes.GetTreeAttribute(CANJWConstants.CUT_GEM_TREE);
 
 
                 if (tree.HasAttribute(CANJWConstants.ENCRUSTABLE_BUFFS_NAMES))
@@ -1430,9 +1318,9 @@ namespace canjewelry.src.CB
         }
         public float GetTemporalGraspValue(ItemStack itemStack)
         {
-            if(itemStack.Attributes.HasAttribute("canencrusted"))
+            if(itemStack.Attributes.HasAttribute(CANJWConstants.ITEM_ENCRUSTED_STRING))
             {
-                var tree = itemStack.Attributes.GetTreeAttribute("canencrusted");
+                var tree = itemStack.Attributes.GetTreeAttribute(CANJWConstants.ITEM_ENCRUSTED_STRING);
                 float collectedValue = 0;
                 for (int i = 0; i < EncrustableCB.GetMaxAmountSockets(itemStack); i++)
                 {

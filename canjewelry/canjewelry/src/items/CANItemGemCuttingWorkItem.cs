@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using canjewelry.src.be;
 using canjewelry.src.jewelry;
+using canjewelry.src.render;
 using canjewelry.src.utils;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
@@ -16,9 +17,33 @@ namespace canjewelry.src.items
 {
     public class CANItemGemCuttingWorkItem : Item
     {
+        private const string WorkItemMeshPrefix = "canjewelry:workItemMesh-";
+        private const string ClearWorkItemMeshPrefix = "canjewelry:clearWorkItem-";
+
         public override void OnLoaded(ICoreAPI api)
         {
             base.OnLoaded(api);
+        }
+
+        /// <summary>Disposes and forgets the mesh cached for this work item stack, if any.</summary>
+        internal static void DropCachedMesh(ICoreAPI api, ItemStack workitemStack)
+        {
+            int meshrefId = workitemStack?.Attributes?.GetInt(CANJWConstants.MESH_REF_ID, -1) ?? -1;
+            if (meshrefId == -1) return;
+
+            string key = WorkItemMeshPrefix + meshrefId;
+            if (api.ObjectCache.TryGetValue(key, out object cached)) (cached as MultiTextureMeshRef)?.Dispose();
+            ObjectCacheUtil.Delete(api, key);
+        }
+
+        public override void OnUnloaded(ICoreAPI api)
+        {
+            if (api.Side == EnumAppSide.Client)
+            {
+                MeshRefLru.DisposeCachedByPrefix(api, WorkItemMeshPrefix);
+                MeshRefLru.DisposeCachedByPrefix(api, ClearWorkItemMeshPrefix);
+            }
+            base.OnUnloaded(api);
         }
         public override void OnBeforeRender(ICoreClientAPI capi, ItemStack itemstack, EnumItemRenderTarget target, ref ItemRenderInfo renderinfo)
         {
@@ -31,7 +56,7 @@ namespace canjewelry.src.items
                 string material = CANCarving.IsCarving(itemstack)
                     ? CANCarving.TextureOf(itemstack)
                     : itemstack.Attributes.GetString(CANJWConstants.GEM_TYPE_IN_SOCKET, CANJWConstants.FALLBACK_GEM_TYPE);
-                MultiTextureMeshRef ccmr = ObjectCacheUtil.GetOrCreate<MultiTextureMeshRef>(capi, "canjewelry:clearWorkItem-" + this.Code?.Path + "-" + material, delegate
+                MultiTextureMeshRef ccmr = ObjectCacheUtil.GetOrCreate<MultiTextureMeshRef>(capi, ClearWorkItemMeshPrefix + this.Code?.Path + "-" + material, delegate
                 {
                     byte[,,] voxels = new byte[16, 14, 16];
                     ItemIngot.CreateVoxelsFromIngot(capi, ref voxels, false);
@@ -42,20 +67,20 @@ namespace canjewelry.src.items
                 base.OnBeforeRender(capi, itemstack, target, ref renderinfo);
                 return;
             }
-            int meshrefId = itemstack.Attributes.GetInt("meshRefId", -1);
+            int meshrefId = itemstack.Attributes.GetInt(CANJWConstants.MESH_REF_ID, -1);
             if (meshrefId == -1)
             {
                 meshrefId = ++CANItemGemCuttingWorkItem.nextMeshRefId;
             }
             // Keyed by a bare number before, in the cache every mod shares - two mods counting their
             // own meshes from one would have handed each other's meshes out.
-            renderinfo.ModelRef = ObjectCacheUtil.GetOrCreate<MultiTextureMeshRef>(capi, "canjewelry:workItemMesh-" + meshrefId, delegate
+            renderinfo.ModelRef = ObjectCacheUtil.GetOrCreate<MultiTextureMeshRef>(capi, WorkItemMeshPrefix + meshrefId, delegate
             {
                 byte[,,] voxels = CANItemGemCuttingWorkItem.GetVoxels(itemstack);
                 MeshData mesh = CANItemGemCuttingWorkItem.GenMesh(capi, itemstack, voxels);
                 return capi.Render.UploadMultiTextureMesh(mesh);
             });
-            itemstack.Attributes.SetInt("meshRefId", meshrefId);
+            itemstack.Attributes.SetInt(CANJWConstants.MESH_REF_ID, meshrefId);
             base.OnBeforeRender(capi, itemstack, target, ref renderinfo);
         }
         public static MeshData GenMesh(ICoreClientAPI capi, ItemStack workitemStack, byte[,,] voxels)
@@ -236,15 +261,6 @@ namespace canjewelry.src.items
         }*/
         public ItemStack GetBaseMaterial(ItemStack stack)
             => CANCarving.IsCarving(stack) ? CANCarving.MaterialOf(api.World, stack) : cb.CANGemCuttableCB.RoughGemOfWorkItem(api.World, stack);
-        public EnumHelveWorkableMode GetHelveWorkableMode(ItemStack stack, BlockEntityAnvil beAnvil)
-        {
-            if (beAnvil.SelectedRecipe.Name.Path == "plate" || beAnvil.SelectedRecipe.Name.Path == "blistersteel")
-            {
-                return EnumHelveWorkableMode.TestSufficientVoxelsWorkable;
-            }
-            return EnumHelveWorkableMode.NotWorkable;
-        }
-
         public int GetRequiredGemCuttingTableTier(ItemStack stack)
         {
             return 0;

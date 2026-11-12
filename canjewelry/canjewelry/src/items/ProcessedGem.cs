@@ -49,10 +49,10 @@ namespace canjewelry.src.jewelry
         /// <summary>What this stack looks like, and so what its mesh can be cached under.</summary>
         private static string LookKey(ItemStack stack)
         {
-            ITreeAttribute tree = stack?.Attributes?.GetTreeAttribute("cangrindlayerinfo");
+            ITreeAttribute tree = stack?.Attributes?.GetTreeAttribute(CANJWConstants.GRIND_LAYER_INFO);
             if (tree == null) return stack?.Attributes?.GetString("gembase", "") ?? "";
 
-            return tree.GetString("gembase") + "-" + tree.GetInt("grindtype") + "-" + tree.GetString("gemsize");
+            return tree.GetString("gembase") + "-" + tree.GetInt(CANJWConstants.GRIND_TYPE) + "-" + tree.GetString("gemsize");
         }
 
         /// <summary>
@@ -73,7 +73,7 @@ namespace canjewelry.src.jewelry
                 }
             }
 
-            ITreeAttribute itree = itemstack?.Attributes?.GetTreeAttribute("cangrindlayerinfo");
+            ITreeAttribute itree = itemstack?.Attributes?.GetTreeAttribute(CANJWConstants.GRIND_LAYER_INFO);
             string gemBase = itree != null
                 ? itree.GetString("gembase")
                 : itemstack?.Attributes?.GetString("gembase", null);
@@ -81,10 +81,7 @@ namespace canjewelry.src.jewelry
             // One gem is listed under two names; the textures only know the first.
             if ("olivine_peridot".Equals(gemBase)) gemBase = "olivine";
 
-            if (string.IsNullOrEmpty(gemBase) || !canjewelry.gems_textures.TryGetValue(gemBase, out string assetPath))
-            {
-                canjewelry.gems_textures.TryGetValue(CANJWConstants.FALLBACK_GEM_TYPE, out assetPath);
-            }
+            string assetPath = render.CANGemAssets.StoredTexturePath(gemBase);
             AssetLocation asset = canjewelry.capi.Assets.TryGet(assetPath + ".png")?.Location;
             if (asset == null) return source;
 
@@ -96,7 +93,7 @@ namespace canjewelry.src.jewelry
             AssetLocation invisible = new AssetLocation("canjewelry:item/gem/notvis.png");
             for (int i = 0; i < 2; i++)
             {
-                source.Overrides["emeralddefect" + i] = itree.GetInt("grindtype") <= i ? asset : invisible;
+                source.Overrides["emeralddefect" + i] = itree.GetInt(CANJWConstants.GRIND_TYPE) <= i ? asset : invisible;
             }
             source.Overrides["emeralddefect2"] = asset;
 
@@ -203,11 +200,11 @@ namespace canjewelry.src.jewelry
         }
         public override string GetHeldItemName(ItemStack itemStack)  
         {
-            if(itemStack.Attributes.HasAttribute("cangrindlayerinfo"))
+            if(itemStack.Attributes.HasAttribute(CANJWConstants.GRIND_LAYER_INFO))
             {
-                var tree = itemStack.Attributes.GetTreeAttribute("cangrindlayerinfo");
+                var tree = itemStack.Attributes.GetTreeAttribute(CANJWConstants.GRIND_LAYER_INFO);
                 return Lang.Get("canjewelry:processedgem-" + tree.GetString("gemsize") + "-" + tree.GetString("gembase")) +
-                       Lang.Get("canjewelry:processedgem-stage", tree.GetInt("grindtype") + 1); ;
+                       Lang.Get("canjewelry:processedgem-stage", tree.GetInt(CANJWConstants.GRIND_TYPE) + 1); ;
             }
             return "";          
         }

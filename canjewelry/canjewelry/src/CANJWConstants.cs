@@ -5,7 +5,7 @@ namespace canjewelry.src
         public const string SOCKETS_TIERS_STRING = "cansocketstiers";
         public const string SOCKETS_NUMBER_STRING = "canhavesocketsnumber";
         public const string ITEM_ENCRUSTED_STRING = "canencrusted";
-        public const string LEVEL_OF_SOSCKET_STRING = "levelOfSocket";
+        public const string LEVEL_OF_SOCKET_STRING = "levelOfSocket";
         public const string SOCKET_ADDED_NUMBER = "socketsnumber";
         public const string GEM_TYPE_IN_SOCKET = "gemtype";
         public const string ADDED_SOCKET_TYPE = "sockettype";
@@ -37,7 +37,7 @@ namespace canjewelry.src
         public const string FLAW_PIECES = "gemflawpieces";
 
         // Carving bone, antler and the like on the cutting table. CARVABLE is the material's itemtype
-        // attribute; the CARVE_* keys live on the work item. CARAT_BUDGET and LUSTER go on the stack.
+        // attribute; the CARVE_* keys live on the work item. LUSTER goes on the stack.
         public const string CARVABLE = "cancarvable";
         public const string CARVE_MATERIAL = "carvematerial";
         public const string CARVE_TEXTURE = "carvetexture";
@@ -49,9 +49,6 @@ namespace canjewelry.src
         public const string PIECE_TEXTURE = "canpiecetexture";
         public const string PIECE_NAME = "canpiecename";
         public const string CARAT_BUDGET = "cancaratbudget";
-        // Itemtype attribute of jewelry made of carved pieces: false keeps its own cancaratbudget
-        // instead of adding up the pieces'.
-        public const string BUDGET_FROM_PIECES = "canbudgetfrompieces";
         public const string POLISHABLE = "canpolishable";
         public const string LUSTER = "canluster";
         public const string POLISHED = "canpolished";
@@ -63,5 +60,19 @@ namespace canjewelry.src
         public const string FALLBACK_GEM_TYPE = "diamond";
         public const string INSCRIPTION = "inscription";
         public const int INSCRIPTION_MAX_LEN = 32;
+
+        // Grinder progress on a gem or carving.
+        public const string GRIND_LAYER_INFO = "cangrindlayerinfo";
+        public const string GRIND_TYPE = "grindtype";
+        public const string GRIND_COUNTER = "grindcounter";
+        public const string SAVED_GRIND_LAYER_INFO = "savedGrindLayerInfo";
+
+        // Itemtype attributes of rough and cut gems: size tier and the buff the gem type gives.
+        public const string GEM_TIER = "canGemType";
+        public const string GEM_TYPE_TO_BUFF = "canGemTypeToAttribute";
+        public const string CUT_GEMS_WILDCARD = "canjewelry:gem-cut-*";
+
+        public const string MESH_REF_ID = "meshRefId";
+        public const string PAN_MATERIAL_CODE = "materialBlockCode";
     }
 }

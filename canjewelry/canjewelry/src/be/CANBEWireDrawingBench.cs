@@ -1,5 +1,7 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using canjewelry.src.blocks;
 using canjewelry.src.render;
 using Vintagestory.API.Client;
@@ -310,23 +312,30 @@ namespace canjewelry.src.be
         private MeshData getMesh(ITesselatorAPI tesselator, string part, Vec3f rotationDeg = null)
         {
             // Under our own key: this used to sit under "blockLanternBlockMeshes", the key the
-            // vanilla lantern uses, so the two shared one dictionary.
-            Dictionary<string, MeshData> meshes = ObjectCacheUtil.GetOrCreate(this.Api,
-                "canjewelry:wireDrawingBenchMeshes", () => new Dictionary<string, MeshData>());
+            // vanilla lantern uses, so the two shared one dictionary. Concurrent: filled from the
+            // tesselation thread and the main thread alike.
+            ConcurrentDictionary<string, MeshData> meshes = ObjectCacheUtil.GetOrCreate(this.Api,
+                "canjewelry:wireDrawingBenchMeshes", () => new ConcurrentDictionary<string, MeshData>());
 
             if (this.Api.World.BlockAccessor.GetBlock(this.Pos) is not CANWireDrawingBench block)
             {
                 return null;
             }
 
+            Vec3f rotation = rotationDeg ?? this.animRot;
+
             // The wire state is part of the key as well as of the textures: an empty bench, one
             // being worked and one with the wire ready are three different meshes.
             string key = string.Concat(part, "-", block.LastCodePart(0), "-", GetWireType(), "-", woodType,
-                "-", this.resultReady ? "ready" : this.inventory[0].Empty ? "empty" : "working");
+                "-", this.resultReady ? "ready" : this.inventory[0].Empty ? "empty" : "working",
+                "-", rotation.X.ToString(CultureInfo.InvariantCulture), "/", rotation.Y.ToString(CultureInfo.InvariantCulture),
+                "/", rotation.Z.ToString(CultureInfo.InvariantCulture));
 
             if (meshes.TryGetValue(key, out MeshData mesh)) return mesh;
 
-            return meshes[key] = GenMesh(this.Api as ICoreClientAPI, null, tesselator, TexSource(), part, rotationDeg);
+            mesh = GenMesh(this.Api as ICoreClientAPI, null, tesselator, TexSource(), part, rotation);
+            // A failed build is not cached, so it is tried again next time.
+            return mesh == null ? null : meshes.GetOrAdd(key, mesh);
         }
         public MeshData GenMesh(ICoreClientAPI capi, Shape shape = null, ITesselatorAPI tesselator = null, ITexPositionSource textureSource = null, string part = "", Vec3f rotationDeg = null)
         {         
@@ -347,8 +356,9 @@ namespace canjewelry.src.be
                 return null;
             }
 
+            tesselator ??= capi.Tesselator;
             tesselator.TesselateShape("canjewelry wiredrawingbench", shape, out var modeldata,
-                textureSource ?? TexSource(), this.animRot, 0, 0, 0);
+                textureSource ?? TexSource(), rotationDeg ?? this.animRot, 0, 0, 0);
             return modeldata;
         }
         /// <summary>
