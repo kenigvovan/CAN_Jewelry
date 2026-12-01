@@ -131,21 +131,23 @@ namespace canjewelry.src.be
                 Block secondPlock = api.World.BlockAccessor.GetBlock(f);
                 //canjewelry.capi.Render.UploadMultiTextureMesh
                 string part = this.Block.LastCodePart(1);
-                string orient = this.Block.LastCodePart(0);
-                string wire = GetWireType();
 
                 if (this.defaultMesh == null && woodType is not null)
                 {
                     this.defaultMesh = this.getMesh(canjewelry.capi.Tesselator, part, this.animRot);
-                    if (!this.inventory[0].Empty)
-                    {
-                        this.defaultMesh = animUtil.InitializeAnimator("wiring2" + string.Concat(new string[]
-                        {
-                        "head", orient, wire, woodType
-                        }), Vintagestory.API.Common.Shape.TryGet(canjewelry.capi, "canjewelry:shapes/block/wiretable.json"), TexSource(), this.animRot);
-                    }
                 }
-            }        
+                InitWiringAnimator();
+            }
+        }
+
+        // Rebuilt before every run, since the wire's metal is baked into the animated mesh; an empty bench needs one too.
+        private void InitWiringAnimator()
+        {
+            if (this.capi == null || this.woodType == null) return;
+            Shape shape = Vintagestory.API.Common.Shape.TryGet(this.capi, "canjewelry:shapes/block/wiretable.json");
+            if (shape == null) return;
+            this.animUtil?.InitializeAnimator("canjewelry-wirebench-" + this.Block.LastCodePart(0) + "-" + GetWireType() + "-" + this.woodType,
+                shape, TexSource(), this.animRot);
         }
         private void onSqueezing(float dt)
         {
@@ -211,7 +213,8 @@ namespace canjewelry.src.be
         }
         private void startWiringAnim()
         {
-            this.animUtil.StartAnimation(new AnimationMetaData
+            InitWiringAnimator();
+            this.animUtil?.StartAnimation(new AnimationMetaData
             {
                 Animation = "wiring",
                 Code = "wiring",
@@ -219,6 +222,12 @@ namespace canjewelry.src.be
                 EaseOutSpeed = 3f,
                 EaseInSpeed = 3f
             });
+        }
+        // The vanilla Animatable behavior reads animUtil.animator unchecked under extendedDebugInfo.
+        public override void GetBlockInfo(IPlayer forPlayer, System.Text.StringBuilder dsc)
+        {
+            if (this.capi != null && this.animUtil?.animator == null) return;
+            base.GetBlockInfo(forPlayer, dsc);
         }
         public override void OnBlockBroken(IPlayer byPlayer = null)
         {
@@ -286,21 +295,9 @@ namespace canjewelry.src.be
             if (((byItemStack != null) ? byItemStack.Attributes : null) != null)
             {
                 this.woodType = byItemStack.Attributes.GetString("type", "oak");
-                string part = this.Block.LastCodePart(1);
-                string orient = this.Block.LastCodePart(0);
-                string wire = GetWireType();
-
-                if (this.Api.Side == EnumAppSide.Client && this.defaultMesh == null && woodType is not null)
+                if (this.Api.Side == EnumAppSide.Client)
                 {
-                    //this.capi = canjewelry.capi;
-                    //this.defaultMesh = this.getMesh(canjewelry.capi.Tesselator, part, this.animRot);
-                    if (!this.inventory[0].Empty)
-                    {
-                        this.defaultMesh = animUtil.InitializeAnimator("wiring2" + string.Concat(new string[]
-                        {
-                        "head", orient, wire, woodType
-                        }), Vintagestory.API.Common.Shape.TryGet(canjewelry.capi, "canjewelry:shapes/block/wiretable.json"), TexSource(), this.animRot);
-                    }
+                    InitWiringAnimator();
                 }
             }
             if (this.Api.Side == EnumAppSide.Client && byItemStack != null)

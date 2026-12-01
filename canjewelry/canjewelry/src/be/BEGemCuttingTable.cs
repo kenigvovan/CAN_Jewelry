@@ -324,7 +324,8 @@ namespace canjewelry.src.be
                 }
             }
 
-            rotation = (rotation + 90) % 360;
+            // recipeVoxels only turns clockwise, so a counterclockwise quarter is three of its turns.
+            rotation = (rotation + (ccw ? 270 : 90)) % 360;
 
             this.Voxels = rotVoxels;
             RegenMeshAndSelectionBoxes();

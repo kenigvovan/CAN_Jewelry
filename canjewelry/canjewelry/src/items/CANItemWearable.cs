@@ -194,6 +194,48 @@ namespace canjewelry.src.items
             return new List<ItemStack> { stacks[0] };
         }
 
+        // The handbook page is the first creative stack and lists only recipes whose output
+        // satisfies it, so with every metal on one page only the first metal's recipe showed.
+        // The materials a recipe fills in - the attributes the creative stacks carry - are left
+        // out of the comparison. No recipe asks for jewelry of a given material as an ingredient.
+        private HashSet<string> materialAttrs;
+
+        private HashSet<string> MaterialAttrs
+        {
+            get
+            {
+                if (materialAttrs != null) return materialAttrs;
+                var attrs = new HashSet<string>();
+                if (CreativeInventoryStacks == null) return attrs;
+                foreach (var tab in CreativeInventoryStacks)
+                {
+                    foreach (var jstack in tab.Stacks ?? Array.Empty<JsonItemStack>())
+                    {
+                        if (jstack?.Attributes?.Token is JObject obj)
+                        {
+                            foreach (var prop in obj.Properties()) attrs.Add(prop.Name);
+                        }
+                    }
+                }
+                return materialAttrs = attrs;
+            }
+        }
+
+        public override bool Satisfies(ItemStack thisStack, ItemStack otherStack)
+        {
+            if (thisStack?.Collectible != this || otherStack?.Collectible != this || MaterialAttrs.Count == 0)
+            {
+                return base.Satisfies(thisStack, otherStack);
+            }
+            ItemStack a = thisStack.Clone(), b = otherStack.Clone();
+            foreach (string attr in MaterialAttrs)
+            {
+                a.Attributes.RemoveAttribute(attr);
+                b.Attributes.RemoveAttribute(attr);
+            }
+            return base.Satisfies(a, b);
+        }
+
         /// <summary>Page code shared by every stack of this item, whatever its attributes.</summary>
         public string HandbookPageCode => "item-" + Code.ToShortString();
 

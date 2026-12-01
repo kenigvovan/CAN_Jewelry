@@ -18,5 +18,14 @@
   "combustibleProps": {
     "burnTemperature": 600,
     "burnDuration": 4
+  },
+  "tpHandTransform": {
+    "rotation": { "x": -180, "y": -179, "z": -146 },
+    "origin": { "x": 0.5, "y": 0.7, "z": 0.455 }
+  },
+  "guiTransform": {
+    "rotation": { "x": -92, "y": -141, "z": 137 },
+    "origin": { "x": 0.5, "y": 0.2, "z": 0.5 },
+    "scale": 1.39
   }
 }
