@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Text;
 using Vintagestory.API.Client;
@@ -27,11 +28,7 @@ namespace canjewelry.src.items.resource
         /// </summary>
         private render.CANTexSource TexSource(ITextureAtlasAPI atlas)
         {
-            string gemBase = Variant["gemtype"];
-            if (!canjewelry.gems_textures.TryGetValue(gemBase, out string assetPath))
-            {
-                canjewelry.gems_textures.TryGetValue(CANJWConstants.FALLBACK_GEM_TYPE, out assetPath);
-            }
+            string assetPath = render.CANGemAssets.StoredTexturePath(Variant["gemtype"]);
 
             var source = new render.CANTexSource(api as ICoreClientAPI, atlas, Textures, "cut gem " + Code);
             AssetLocation texture = canjewelry.capi.Assets.TryGet(assetPath + ".png")?.Location;
@@ -52,12 +49,28 @@ namespace canjewelry.src.items.resource
             }
         }
 
+        // Holding the gem to the jewel grinder plays the vanilla grinding-wheel pose.
+        public override string GetHeldTpUseAnimation(ItemSlot activeHotbarSlot, Vintagestory.API.Common.Entities.Entity forEntity)
+        {
+            BlockSelection sel = (forEntity as EntityPlayer)?.BlockSelection;
+            if (sel != null && sel.SelectionBoxIndex == 1
+                && forEntity.World.BlockAccessor.GetBlockEntity(sel.Position) is jewelry.BEJewelGrinder)
+            {
+                return "bladegrinding";
+            }
+            return base.GetHeldTpUseAnimation(activeHotbarSlot, forEntity);
+        }
+
+        // Parsed cut shapes by asset path. Concurrent: display cases build meshes off the main thread.
+        private static readonly ConcurrentDictionary<string, Shape> shapeCache = new ConcurrentDictionary<string, Shape>();
+
         public override void OnUnloaded(ICoreAPI api)
         {
             // Gpu meshes, so they have to be handed back. Nothing did that before and the dictionary
             // they sat in was never emptied either.
             if (api is ICoreClientAPI)
             {
+                shapeCache.Clear();
                 var refs = ObjectCacheUtil.TryGet<Dictionary<string, MultiTextureMeshRef>>(api, "canjewelry:cutGemMeshRefs");
                 if (refs != null)
                 {
@@ -99,6 +112,8 @@ namespace canjewelry.src.items.resource
 
             renderinfo.ModelRef = modelref;
             base.OnBeforeRender(capi, itemstack, target, ref renderinfo);
+            render.CANGemDrawScale.Apply(ref renderinfo, utils.CANGemAppraisal.CutDrawScale(canjewelry.config?.GemCarats,
+                itemstack.Attributes.GetTreeAttribute(CANJWConstants.CUT_GEM_TREE), Attributes?[CANJWConstants.GEM_TIER].AsInt(1) ?? 1));
         }
         /// <summary>
         /// The gem as its cut shapes it, textured with its own colour. This and the slot overload
@@ -115,11 +130,15 @@ namespace canjewelry.src.items.resource
             // A cut with no shape of its own is a mod or a config naming something that is not
             // there; the gem is then left to be drawn by its own item shape rather than crashing
             // inside the tesselator.
-            Shape shapeCutGem = capi.Assets.TryGet(shapePath)?.ToObject<Shape>();
-            if (shapeCutGem == null)
+            if (!shapeCache.TryGetValue(shapePath, out Shape shapeCutGem))
             {
-                capi.World.Logger.Warning("[canjewelry] cut gem {0}: no shape at {1}", Code, shapePath);
-                return null;
+                shapeCutGem = capi.Assets.TryGet(shapePath)?.ToObject<Shape>();
+                if (shapeCutGem == null)
+                {
+                    capi.World.Logger.Warning("[canjewelry] cut gem {0}: no shape at {1}", Code, shapePath);
+                    return null;
+                }
+                shapeCache[shapePath] = shapeCutGem;
             }
 
             capi.Tesselator.TesselateShape("cut gem shape", shapeCutGem, out MeshData meshCutGem,
@@ -140,80 +159,45 @@ namespace canjewelry.src.items.resource
         public override void GetHeldItemInfo(ItemSlot inSlot, StringBuilder dsc, IWorldAccessor world, bool withDebugInfo)
         {
             base.GetHeldItemInfo(inSlot, dsc, world, withDebugInfo);
+            cb.CANGemAppraisalCB.AppendCutInfo(dsc, inSlot.Itemstack?.Attributes.GetTreeAttribute(CANJWConstants.CUT_GEM_TREE));
             if (!canjewelry.config.TurnOffBuffs)
             {
-                if (inSlot.Itemstack.Attributes.HasAttribute(CANJWConstants.CUT_GEM_TREE))
+                ITreeAttribute tree = inSlot.Itemstack.Attributes.GetTreeAttribute(CANJWConstants.CUT_GEM_TREE);
+                if (tree != null)
                 {
-                    ITreeAttribute tree = inSlot.Itemstack.Attributes.GetTreeAttribute(CANJWConstants.CUT_GEM_TREE);
                     // A gem straight from the creative tab or a give command has a tree without buffs.
                     string[] buffNames = (tree[CANJWConstants.ENCRUSTABLE_BUFFS_NAMES] as StringArrayAttribute)?.value ?? new string[0];
                     float[] buffValues = (tree[CANJWConstants.ENCRUSTABLE_BUFFS_VALUES] as FloatArrayAttribute)?.value ?? new float[0];
 
                     for (int i = 0; i < buffNames.Length && i < buffValues.Length; i++)
                     {
-                        if (buffNames[i].Equals("maxhealthExtraPoints"))
+                        if (buffNames[i] == utils.CANBuffText.FlatBuff || canjewelry.config.gems_buffs.ContainsKey(buffNames[i]))
                         {
-                            dsc.Append(Lang.Get("canjewelry:buff-name-" + buffNames[i])).Append(" +" + buffValues[i].ToString());
-                            dsc.AppendLine();
-                        }
-                        else
-                        {
-                            if (canjewelry.config.gems_buffs.TryGetValue(buffNames[i], out var buffValuesDict))
-                            {
-                                dsc.Append(Lang.Get("canjewelry:buff-name-" + buffNames[i]));
-                                dsc.Append(buffValues[i] * 100 > 0 ? " +" + Math.Round(buffValues[i] * 100, 3) + "%" : " " + Math.Round(buffValues[i] * 100, 3) + "%");
-                                dsc.AppendLine();
-                            }
+                            dsc.Append(utils.CANBuffText.Name(buffNames[i])).Append(' ').AppendLine(utils.CANBuffText.Value(buffNames[i], buffValues[i]));
                         }
                     }
                 }
-                else if (inSlot.Itemstack.Collectible.Attributes.KeyExists("canGemTypeToAttribute"))
+                else if (inSlot.Itemstack.Collectible.Attributes.KeyExists(CANJWConstants.GEM_TYPE_TO_BUFF))
                 {
-                    string buffName = inSlot.Itemstack.Collectible.Attributes["canGemTypeToAttribute"].ToString();
-                    if (buffName.Equals("maxhealthExtraPoints"))
+                    string buffName = inSlot.Itemstack.Collectible.Attributes[CANJWConstants.GEM_TYPE_TO_BUFF].ToString();
+                    string tier = inSlot.Itemstack.Collectible.Attributes[CANJWConstants.GEM_TIER].AsInt().ToString();
+                    if (canjewelry.config.gems_buffs.TryGetValue(buffName, out var buffValuesDict)
+                        && buffValuesDict.TryGetValue(tier, out float value))
                     {
-                        if (canjewelry.config.gems_buffs.TryGetValue(buffName, out var buffValuesDict))
-                        {
-                            dsc.Append(Lang.Get("canjewelry:buff-name-" + buffName)).Append(" +" + buffValuesDict[inSlot.Itemstack.Collectible.Attributes["canGemType"].AsInt().ToString()]);
-                        }
-                    }
-                    else if (buffName.Equals("candurability"))
-                    {
-                        if (canjewelry.config.gems_buffs.TryGetValue(buffName, out var buffValuesDict))
-                        {
-                            float buffValue = buffValuesDict[inSlot.Itemstack.Collectible.Attributes["canGemType"].AsInt().ToString()] * 100;
-                            dsc.Append(Lang.Get("canjewelry:buff-name-" + buffName));
-                            dsc.Append(buffValue > 0 ? " +" + Math.Round(buffValue) + "%" : " " + Math.Round(buffValue) + "%");
-                        }
-
-                    }
-                    else
-                    {
-                        if (canjewelry.config.gems_buffs.TryGetValue(buffName, out var buffValuesDict))
-                        {
-                            float buffValue = buffValuesDict[inSlot.Itemstack.Collectible.Attributes["canGemType"].AsInt().ToString()] * 100;
-                            dsc.Append(Lang.Get("canjewelry:buff-name-" + buffName));
-                            dsc.Append(buffValue > 0 ? " +" + Math.Round(buffValue) + "%" : " " + Math.Round(buffValue) + "%");
-                        }
-
-
+                        dsc.Append(utils.CANBuffText.Name(buffName)).Append(' ').Append(utils.CANBuffText.Value(buffName, value));
                     }
                 }
             }
-            if (inSlot?.Itemstack?.Attributes.HasAttribute("cangrindlayerinfo") ?? false)
+            ITreeAttribute grindTree = inSlot?.Itemstack?.Attributes.GetTreeAttribute(CANJWConstants.GRIND_LAYER_INFO);
+            if (grindTree != null)
             {
-                var cutGemTree = inSlot.Itemstack.Attributes.GetTreeAttribute("cangrindlayerinfo");
-                if (cutGemTree == null)
+                if (grindTree.HasAttribute(CANJWConstants.GRIND_TYPE))
                 {
-                    return;
+                    dsc.AppendLine(Lang.Get("canjewelry:grinding-process-stage", grindTree.GetInt(CANJWConstants.GRIND_TYPE)));
                 }
-                if (cutGemTree.HasAttribute("grindtype"))
+                if (grindTree.HasAttribute(CANJWConstants.GRIND_COUNTER))
                 {
-                    dsc.AppendLine(Lang.Get("canjewelry:grinding-process-stage", cutGemTree.GetInt("grindtype")));
-                }
-                if (cutGemTree.HasAttribute("grindcounter"))
-                {
-                    dsc.AppendLine(Lang.Get("canjewelry:grinding-process-percent", string.Format("{0:0}", (((20 - cutGemTree.GetInt("grindcounter")) / 20.0) * 100)).ToString()));
+                    dsc.AppendLine(Lang.Get("canjewelry:grinding-process-percent", string.Format("{0:0}", (((20 - grindTree.GetInt(CANJWConstants.GRIND_COUNTER)) / 20.0) * 100)).ToString()));
                 }
             }
         }

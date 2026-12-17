@@ -1,12 +1,14 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.Intrinsics.Arm;
 using System.Text;
 using System.Threading.Tasks;
 using canjewelry.src.CB;
+using canjewelry.src.cb;
 using canjewelry.src.inventories;
+using canjewelry.src.utils;
 using canjewelry.src.items.resource;
+using canjewelry.src.render;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Config;
@@ -21,12 +23,9 @@ using static canjewelry.src.Config;
 
 namespace canjewelry.src.jewelry
 {
-    public class BEJewelGrinder : BlockEntityContainer, ITexPositionSource
+    public class BEJewelGrinder : BlockEntityContainer
     {
-        private static SimpleParticleProperties FlourParticles = new SimpleParticleProperties(1f, 3f, ColorUtil.ToRgba(40, 220, 220, 220), new Vec3d(), new Vec3d(), new Vec3f(-0.25f, -0.25f, -0.25f), new Vec3f(0.25f, 0.25f, 0.25f), minSize: 0.1f, maxSize: 0.3f, model: EnumParticleModel.Quad);
-        private static SimpleParticleProperties FlourDustParticles;
         public static Dictionary<string, int> gemTypeToColor = new Dictionary<string, int>();
-        private Dictionary<string, AssetLocation> tmpTextures = new Dictionary<string, AssetLocation>();
         private ILoadedSound ambientSound;
         internal InventoryJewelGrinder inventory;
         private JewelGrinderTopRenderer renderer;
@@ -35,8 +34,6 @@ namespace canjewelry.src.jewelry
         private float prevSpeed = float.NaN;
         private Dictionary<string, float> playersGrinding = new Dictionary<string, float>();
         private int quantityPlayersGrinding;
-        private int nowOutputFace;
-        private ITexPositionSource blockTexSource;
         public string Material => this.Block.LastCodePart();
         public float GrindSpeed
         {
@@ -47,25 +44,14 @@ namespace canjewelry.src.jewelry
                 return this.automated && this.mpc.Network != null ? this.mpc.TrueSpeed : 0.0f;
             }
         }
-        private MeshData quernBaseMesh
+        private MeshData baseMesh
         {
             get
             {
-                object quernBaseMesh;
-                this.Api.ObjectCache.TryGetValue("jewerlgrinder-" + this.Material, out quernBaseMesh);
-                return (MeshData)quernBaseMesh;
+                this.Api.ObjectCache.TryGetValue("canjewelry:jewelgrinder-base-" + this.Material, out object mesh);
+                return (MeshData)mesh;
             }
-            set => this.Api.ObjectCache["jewerlgrinder-" + this.Material] = (object)value;
-        }
-        private MeshData quernTopMesh
-        {
-            get
-            {
-                object quernTopMesh = (object)null;
-                this.Api.ObjectCache.TryGetValue("jewerlgrinder-top" + this.Material, out quernTopMesh);
-                return (MeshData)quernTopMesh;
-            }
-            set => this.Api.ObjectCache["jewerlgrinder-top" + this.Material] = (object)value;
+            set => this.Api.ObjectCache["canjewelry:jewelgrinder-base-" + this.Material] = value;
         }
         public virtual float maxGrindingTime() => 4f;
         public override string InventoryClassName => "jewelgrinder";
@@ -95,58 +81,24 @@ namespace canjewelry.src.jewelry
             }
         }
 
-        public GrindingProperties InputGrindProps
+        /// <summary>The block's textures, with the grind layer of the stack on the platen.</summary>
+        private CANTexSource TexSource(ICoreClientAPI capi, Block block)
         {
-            get
+            var source = new CANTexSource(capi, capi.BlockTextureAtlas, block.Textures, "jewel grinder " + block.Code)
             {
-                ItemSlot itemSlot = this.inventory[0];
-                return itemSlot.Itemstack == null ? (GrindingProperties)null : itemSlot.Itemstack.Collectible.GrindingProps;
+                AlphaTest = 0.005f
+            };
+            ItemStack input = this.inventory[0].Itemstack;
+            if (input != null)
+            {
+                source.Overrides["layer"] = new AssetLocation("canjewelry:item/grindlayer/" + input.Collectible.LastCodePart() + ".png");
             }
+            return source;
         }
 
-        public Size2i AtlasSize => (this.Api as ICoreClientAPI).BlockTextureAtlas.Size;
-
-        public TextureAtlasPosition this[string textureCode]
-        {
-            get
-            {
-                CompositeTexture compositeTexture;
-                if (textureCode == "layer" && this.inventory[0].Itemstack != null)
-                {
-                    return this.getOrCreateTexPos(this.tmpTextures[textureCode]);
-                }
-                return textureCode == "steel" && this.inventory[0].Itemstack != null && this.inventory[0].Itemstack.Item != null && this.inventory[0].Itemstack.Item.Textures.TryGetValue("metal", out compositeTexture)
-                    ? (this.Api as ICoreClientAPI).ItemTextureAtlas[compositeTexture.Base]
-                    : this.blockTexSource[textureCode];
-            }
-        }
-        static BEJewelGrinder()
-        {
-            BEJewelGrinder.FlourParticles.AddPos.Set(17.0 / 16.0, 0.0, 17.0 / 16.0);
-            BEJewelGrinder.FlourParticles.AddQuantity = 20f;
-            BEJewelGrinder.FlourParticles.MinVelocity.Set(-0.25f, 0.0f, -0.25f);
-            BEJewelGrinder.FlourParticles.AddVelocity.Set(0.5f, 1f, 0.5f);
-            BEJewelGrinder.FlourParticles.WithTerrainCollision = true;
-            BEJewelGrinder.FlourParticles.ParticleModel = EnumParticleModel.Cube;
-            BEJewelGrinder.FlourParticles.LifeLength = 1.5f;
-            BEJewelGrinder.FlourParticles.SizeEvolve = EvolvingNatFloat.create(EnumTransformFunction.QUADRATIC, -0.4f);
-            BEJewelGrinder.FlourDustParticles = new SimpleParticleProperties(1f, 3f, ColorUtil.ToRgba(40, 220, 220, 220), new Vec3d(), new Vec3d(), new Vec3f(-0.25f, -0.25f, -0.25f), new Vec3f(0.25f, 0.25f, 0.25f), minSize: 0.1f, maxSize: 0.3f, model: EnumParticleModel.Quad);
-            BEJewelGrinder.FlourDustParticles.AddPos.Set(17.0 / 16.0, 0.0, 17.0 / 16.0);
-            BEJewelGrinder.FlourDustParticles.AddQuantity = 5f;
-            BEJewelGrinder.FlourDustParticles.MinVelocity.Set(-0.05f, 0.0f, -0.05f);
-            BEJewelGrinder.FlourDustParticles.AddVelocity.Set(0.1f, 0.2f, 0.1f);
-            BEJewelGrinder.FlourDustParticles.WithTerrainCollision = false;
-            BEJewelGrinder.FlourDustParticles.ParticleModel = EnumParticleModel.Quad;
-            BEJewelGrinder.FlourDustParticles.LifeLength = 1.5f;
-            BEJewelGrinder.FlourDustParticles.SelfPropelled = true;
-            BEJewelGrinder.FlourDustParticles.GravityEffect = 0.0f;
-            BEJewelGrinder.FlourDustParticles.SizeEvolve = EvolvingNatFloat.create(EnumTransformFunction.QUADRATIC, 0.4f);
-            BEJewelGrinder.FlourDustParticles.OpacityEvolve = EvolvingNatFloat.create(EnumTransformFunction.QUADRATIC, -16f);
-        }
         public BEJewelGrinder()
         {
             this.inventory = new InventoryJewelGrinder((string)null, (ICoreAPI)null);
-            this.inventory.SlotModified += new Action<int>(this.OnSlotModifid);
             this.inventory[0].MaxSlotStackSize = 1;
         }
         public override void Initialize(ICoreAPI api)
@@ -167,22 +119,16 @@ namespace canjewelry.src.jewelry
                 });
             if (api.Side != EnumAppSide.Client)
                 return;
-            if ((api as ICoreClientAPI) != null)
-                this.blockTexSource = (api as ICoreClientAPI).Tesselator.GetTextureSource(this.Block);
-           this.renderer = new JewelGrinderTopRenderer(api as ICoreClientAPI, this.Pos, this.GenMesh("top"));
-           this.renderer.mechPowerPart = this.mpc;
-           if (this.automated)
-            {
-                this.renderer.ShouldRender = true;
-                this.renderer.ShouldRotateAutomated = true;
-            }
-          (api as ICoreClientAPI).Event.RegisterRenderer((IRenderer)this.renderer, EnumRenderStage.Opaque, "jewelgrinder");
-            if (this.quernBaseMesh == null)
-                this.quernBaseMesh = this.GenMesh();
-            //this.inventory.SlotModified += (int sl) => { this.setRenderer(); };
-            this.setRenderer();
-
-            
+            var capi = (ICoreClientAPI)api;
+            this.renderer = new JewelGrinderTopRenderer(capi, this.Pos, this.GenMesh("top"));
+            this.renderer.mechPowerPart = this.mpc;
+            this.renderer.shaftMeshref = capi.Render.UploadMesh(this.GenMesh("shaft"));
+            this.renderer.ShouldRender = true;
+            this.renderer.ShouldRotateAutomated = this.automated;
+            capi.Event.RegisterRenderer(this.renderer, EnumRenderStage.Opaque, "jewelgrinder");
+            this.UpdateShaftFaces();
+            if (this.baseMesh == null)
+                this.baseMesh = this.GenMesh();
         }
         public override void CreateBehaviors(Block block, IWorldAccessor worldForResolve)
         {
@@ -204,7 +150,7 @@ namespace canjewelry.src.jewelry
                 this.automated = false;
                 if (this.renderer == null)
                     return;
-                this.renderer.ShouldRender = false;
+                // Disc stays visible, it just stops turning.
                 this.renderer.ShouldRotateAutomated = false;
             });
         }
@@ -214,18 +160,18 @@ namespace canjewelry.src.jewelry
             this.Inventory.FromTreeAttributes(tree.GetTreeAttribute("inventory"));
             if (this.Api != null)
                 this.Inventory.AfterBlocksLoaded(this.Api.World);
-            ICoreAPI api = this.Api;
-            if (api != null ? (api.Side == EnumAppSide.Client) : false)
+            // The disc shows the fitted grind layer.
+            if (this.renderer != null && this.Api is ICoreClientAPI capi)
             {
-                if (this.renderer != null)
+                // GenMesh is null once the block is gone; keep the old mesh then, never a disposed one.
+                MeshData top = this.GenMesh("top");
+                if (top != null)
                 {
-                    this.renderer.meshref.Dispose();
-                    this.renderer.meshref = (api as ICoreClientAPI).Render.UploadMesh(this.GenMesh("top"));
+                    MeshRef old = this.renderer.meshref;
+                    this.renderer.meshref = capi.Render.UploadMesh(top);
+                    old?.Dispose();
                 }
-                //this.GenMesh("top");
             }
-            return;
-            //this.clientDialog.Update(this.inputGrindTime, this.maxGrindingTime());
         }
         public override void ToTreeAttributes(ITreeAttribute tree)
         {
@@ -233,8 +179,6 @@ namespace canjewelry.src.jewelry
             ITreeAttribute tree1 = (ITreeAttribute)new TreeAttribute();
             this.Inventory.ToTreeAttributes(tree1);
             tree["inventory"] = (IAttribute)tree1;
-            // tree.SetFloat("inputGrindTime", this.inputGrindTime);
-            // tree.SetInt("nowOutputFace", this.nowOutputFace);
             List<int> intList = new List<int>();
             foreach (KeyValuePair<string, float> keyValuePair in this.playersGrinding)
             {
@@ -247,13 +191,7 @@ namespace canjewelry.src.jewelry
         public override void OnBlockRemoved()
         {
             base.OnBlockRemoved();
-            if (this.ambientSound != null)
-            {
-                this.ambientSound.Stop();
-                this.ambientSound.Dispose();
-            }
-            this.renderer?.Dispose();
-            this.renderer = null;
+            this.DisposeClientResources();
         }
         public override void OnBlockBroken(IPlayer byPlayer = null) => base.OnBlockBroken(byPlayer);
         public override void OnReceivedClientPacket(IPlayer player, int packetid, byte[] data)
@@ -274,11 +212,7 @@ namespace canjewelry.src.jewelry
         {
             if (this.Block == null)
                 return false;
-            mesher.AddMeshData(this.quernBaseMesh);
-            //if (this.quantityPlayersGrinding == 0 && !this.automated)
-            //{
-            // mesher.AddMeshData(this.quernTopMesh.Clone().Rotate(new Vec3f(0.5f, 0.5f, 0.5f), 0.0f, this.renderer.AngleRad, 0.0f).Translate(0.0f, 11f / 16f, 0.0f));
-            // }
+            mesher.AddMeshData(this.baseMesh);
             return true;
         }
         public override void OnStoreCollectibleMappings(
@@ -311,22 +245,26 @@ namespace canjewelry.src.jewelry
         public override void OnBlockUnloaded()
         {
             base.OnBlockUnloaded();
-            this.renderer?.Dispose();
+            this.DisposeClientResources();
         }
-        public void IsGrinding(IPlayer byPlayer) => this.SetPlayerGrinding(byPlayer, true);
+
+        private void DisposeClientResources()
+        {
+            this.ambientSound?.Stop();
+            this.ambientSound?.Dispose();
+            this.ambientSound = null;
+            this.renderer?.Dispose();
+            this.renderer = null;
+        }
         private void Every100ms(float dt)
         {
-            float grindSpeed = this.GrindSpeed;
             if (this.Api.Side == EnumAppSide.Client)
             {
-                if (this.InputStack != null)
-                {
-                  
-                }
                 if(mpc == null)
                 {
                     return;
                 }
+                this.SpawnDrips();
                 if (this.ambientSound != null && (double)this.mpc.TrueSpeed != (double)this.prevSpeed)
                 {
                     this.prevSpeed = this.mpc.TrueSpeed;
@@ -336,59 +274,134 @@ namespace canjewelry.src.jewelry
                 else
                     this.prevSpeed = float.NaN;
             }
-            else
-            {
-                if (!this.CanGrind() || (double)grindSpeed <= 0.0)
-                    return;
-               /* this.inputGrindTime += dt * grindSpeed;
-                if ((double)this.inputGrindTime >= (double)this.maxGrindingTime())
-                {
-                    this.grindInput();
-                    this.inputGrindTime = 0.0f;
-                }*/
-                //this.MarkDirty();
-            }
-        }
-        private void grindInput()
-        {
-            ItemStack itemStack = this.InputGrindProps.GroundStack.ResolvedItemstack.Clone();
-            if (this.OutputSlot.Itemstack == null)
-                this.OutputSlot.Itemstack = itemStack;
-            else if (this.OutputSlot.Itemstack.Collectible.GetMergableQuantity(this.OutputSlot.Itemstack, itemStack, EnumMergePriority.AutoMerge) > 0)
-            {
-                this.OutputSlot.Itemstack.StackSize += itemStack.StackSize;
-            }
-            else
-            {
-                BlockFacing facing = BlockFacing.HORIZONTALS[this.nowOutputFace];
-                this.nowOutputFace = (this.nowOutputFace + 1) % 4;
-                if (this.Api.World.BlockAccessor.GetBlock(this.Pos.AddCopy(facing)).Replaceable < 6000)
-                    return;
-                this.Api.World.SpawnItemEntity(itemStack, this.Pos.ToVec3d().Add(0.5 + (double)facing.Normalf.X * 0.7, 0.75, 0.5 + (double)facing.Normalf.Z * 0.7), new Vec3d((double)facing.Normalf.X * 0.0199999995529652, 0.0, (double)facing.Normalf.Z * 0.0199999995529652));
-            }
-            this.InputSlot.TakeOut(1);
-            this.InputSlot.MarkDirty();
-            this.OutputSlot.MarkDirty();
         }
         private void Every500ms(float dt)
         {
-           // if (this.Api.Side == EnumAppSide.Server && ((double)this.GrindSpeed > 0.0 || (double)this.prevInputGrindTime != (double)this.inputGrindTime) && this.inventory[0].Itemstack?.Collectible.GrindingProps != null)
-             //   this.MarkDirty();
-           // this.prevInputGrindTime = this.inputGrindTime;
-            /*foreach (KeyValuePair<string, float> keyValuePair in this.playersGrinding)
+            if (this.Api.Side == EnumAppSide.Client) this.UpdateShaftFaces();
+        }
+        private float lastParticleSeconds;
+
+        /// <summary>True when this gem is at the stage the fitted grind layer works on.</summary>
+        internal bool IsGrindingGem(ItemStack gem)
+        {
+            if ((gem?.Item is not CANCutGemItem && !CANCarving.IsPolishable(gem)) || gem.StackSize != 1) return false;
+            ITreeAttribute info = gem.Attributes.GetTreeAttribute(CANJWConstants.GRIND_LAYER_INFO);
+            return info != null && info.GetInt(CANJWConstants.GRIND_TYPE) == this.getGrindLayerType();
+        }
+
+        /// <summary>Client side, while the player holds the gem to the spinning disc.</summary>
+        internal void SpawnGrindParticles(IPlayer player, float secondsUsed)
+        {
+            if (secondsUsed >= this.lastParticleSeconds && secondsUsed - this.lastParticleSeconds < 0.15f) return;
+            this.lastParticleSeconds = secondsUsed;
+            ItemStack gem = player.InventoryManager.ActiveHotbarSlot.Itemstack;
+            float speed = this.GrindSpeed;
+            if (!this.IsGrindingGem(gem) || speed < canjewelry.config.minGrinderProcessingSpeed) return;
+            this.Api.World.SpawnParticles(this.MakeContactParticles(player, gem, speed, 1f));
+
+            // The drip water flung back up off the disc along with the dust.
+            SimpleParticleProperties splash = this.MakeContactParticles(player, gem, speed, 0.5f);
+            splash.Color = WaterColor;
+            splash.ParticleModel = EnumParticleModel.Quad;
+            splash.LifeLength = 0.4f;
+            this.Api.World.SpawnParticles(splash);
+        }
+
+        // Just under the open end of "DripSpout" in lapidarygrinder.json.
+        private static readonly Vec3d SpoutTip = new Vec3d(10.875 / 16.0, 14.9 / 16.0, 5.125 / 16.0);
+        private static readonly int WaterColor = ColorUtil.ToRgba(200, 128, 178, 255);
+        private SimpleParticleProperties dripParticles;
+        private long nextDripMs;
+
+        /// <summary>Client side: water drips onto the disc while it turns. Purely visual.</summary>
+        private void SpawnDrips()
+        {
+            if (this.mpc.TrueSpeed <= 0f) return;
+            var capi = (ICoreClientAPI)this.Api;
+            var eye = capi.World.Player.Entity.Pos;
+            double dx = eye.X - this.Pos.X, dy = eye.Y - this.Pos.Y, dz = eye.Z - this.Pos.Z;
+            if (dx * dx + dy * dy + dz * dz > 24 * 24) return;
+            // One drop every 1.5-2.5 s.
+            long now = capi.World.ElapsedMilliseconds;
+            if (now < this.nextDripMs) return;
+            this.nextDripMs = now + 1500 + capi.World.Rand.Next(1000);
+
+            this.dripParticles ??= new SimpleParticleProperties
             {
-                if (this.Api.World.ElapsedMilliseconds - keyValuePair.Value > 1000L)
+                MinQuantity = 1f,
+                AddQuantity = 0f,
+                Color = WaterColor,
+                MinPos = new Vec3d(),
+                MinVelocity = new Vec3f(0f, -0.1f, 0f),
+                LifeLength = 0.6f,
+                GravityEffect = 1f,
+                MinSize = 0.1f,
+                MaxSize = 0.12f,
+                ParticleModel = EnumParticleModel.Quad,
+                // Lands on the disc: the block's upper collision box tops out at the disc surface.
+                WithTerrainCollision = true
+            };
+            this.dripParticles.MinPos.Set(this.Pos.X + SpoutTip.X, this.Pos.Y + SpoutTip.Y, this.Pos.Z + SpoutTip.Z);
+            capi.World.SpawnParticles(this.dripParticles);
+        }
+
+        // Chips thrown off the disc where the gem touches it: on the rim facing the player, along the spin.
+        private SimpleParticleProperties MakeContactParticles(IPlayer player, ItemStack gem, float speed, float amount)
+        {
+            gemTypeToColor.TryGetValue(gem.Collectible.Variant["gemtype"] ?? "", out int color);
+            if (color == 0) color = -421266951;
+
+            double dx = player.Entity.Pos.X - (this.Pos.X + 0.5);
+            double dz = player.Entity.Pos.Z - (this.Pos.Z + 0.5);
+            double len = Math.Sqrt(dx * dx + dz * dz);
+            if (len < 1e-3) { dx = 0; dz = 1; len = 1; }
+            dx /= len;
+            dz /= len;
+            const double contactRadius = 4.0 / 16.0;
+            const double discTop = 13.6 / 16.0;
+            // The disc turns counterclockwise seen from above, so the rim at (dx, dz) moves along (dz, -dx).
+            float flingX = (float)dz * (0.6f + speed);
+            float flingZ = (float)-dx * (0.6f + speed);
+
+            return new SimpleParticleProperties
+            {
+                MinQuantity = 2f * amount,
+                AddQuantity = 4f * amount * Math.Min(speed, 1f),
+                Color = color,
+                MinPos = new Vec3d(this.Pos.X + 0.5 + dx * contactRadius - 0.03, this.Pos.Y + discTop, this.Pos.Z + 0.5 + dz * contactRadius - 0.03),
+                AddPos = new Vec3d(0.06, 0.02, 0.06),
+                MinVelocity = new Vec3f(flingX - 0.15f, 0.2f, flingZ - 0.15f),
+                AddVelocity = new Vec3f(0.3f, 0.5f, 0.3f),
+                LifeLength = 0.6f,
+                GravityEffect = 0.8f,
+                MinSize = 0.1f,
+                MaxSize = 0.25f,
+                ParticleModel = EnumParticleModel.Cube,
+                WithTerrainCollision = true,
+                SizeEvolve = EvolvingNatFloat.create(EnumTransformFunction.LINEAR, -0.1f)
+            };
+        }
+
+        private void UpdateShaftFaces()
+        {
+            if (this.renderer == null) return;
+            List<BlockFacing> faces = null;
+            foreach (BlockFacing face in BlockFacing.HORIZONTALS)
+            {
+                BlockPos neibPos = this.Pos.AddCopy(face);
+                Block neib = this.Api.World.BlockAccessor.GetBlock(neibPos);
+                // Another grinder answers true on every side but drives nothing.
+                if (neib is IMechanicalPowerBlock mpb && !(neib is blocks.BlockJewelGrinder)
+                    && mpb.HasMechPowerConnectorAt(this.Api.World, neibPos, face.Opposite, this.Block as BlockMPBase))
                 {
-                    this.playersGrinding.Remove(keyValuePair.Key);
-                    break;
+                    (faces ??= new List<BlockFacing>(1)).Add(face);
                 }
-            }*/
+            }
+            this.renderer.ShaftFaces = faces?.ToArray() ?? Array.Empty<BlockFacing>();
         }
         public void SetPlayerGrinding(IPlayer player, bool playerGrinding)
         {
-           // if (!this.automated)
-           // {
-           if(player.Entity.Api.Side == EnumAppSide.Client)
+            if (player.Entity.Api.Side == EnumAppSide.Client)
             {
                 return;
             }
@@ -397,63 +410,30 @@ namespace canjewelry.src.jewelry
             else
                 this.playersGrinding.Remove(player.PlayerUID);
             this.quantityPlayersGrinding = this.playersGrinding.Count;
-           // }
-            //this.updateGrindingState();
         }
-        private void updateGrindingState()
-        {
-            if (this.Api?.World == null)
-                return;
-            /*bool flag = this.quantityPlayersGrinding > 0 || this.automated && (double)this.mpc.TrueSpeed > 0.0;
-            if (flag != this.beforeGrinding)
-            {
-                if (this.renderer != null)
-                    this.renderer.ShouldRotateManual = this.quantityPlayersGrinding > 0;
-                this.Api.World.BlockAccessor.MarkBlockDirty(this.Pos, new Action(this.OnRetesselated));
-                if (flag)
-                    this.ambientSound?.Start();
-                else
-                    this.ambientSound?.Stop();
-                if (this.Api.Side == EnumAppSide.Server)
-                    this.MarkDirty();
-            }
-            this.beforeGrinding = flag;*/
-        }
-        private void OnSlotModifid(int slotid)
-        {
-            if(Api is ICoreClientAPI)
-            {
-                this.GenMesh("top");
-            }
-            if (slotid != 0)
-                return;
-        }
-        private void OnRetesselated()
-        {
-           if (this.renderer == null)
-                return;
-            this.renderer.ShouldRender = this.quantityPlayersGrinding > 0 || this.automated;
-        }
+        private static readonly string[] EmptyTopElements =
+            { "Spindle", "PlatenWide", "PlatenDeep", "PlatenDiagonal" };
+
         internal MeshData GenMesh(string type = "base")
         {
-            //this.targetAtlas = targetAtlas;
-            this.tmpTextures.Clear();
-            if (!InputSlot.Empty)
-            {
-                string layerType = InputStack.Collectible.LastCodePart();
-                tmpTextures["layer"] = new AssetLocation("canjewelry:item/grindlayer/" + layerType + ".png");
-            }
             Block block = this.Api.World.BlockAccessor.GetBlock(this.Pos);
             if (block.BlockId == 0)
                 return (MeshData)null;
+            var capi = (ICoreClientAPI)this.Api;
             MeshData modeldata = null;
             if (type.Equals("base")){
-                ((ICoreClientAPI)this.Api).Tesselator.TesselateShape((CollectibleObject)block, Shape.TryGet(this.Api, "canjewelry:shapes/block/jewelgrinder.json"), out modeldata);
+                capi.Tesselator.TesselateShape((CollectibleObject)block, Shape.TryGet(this.Api, "canjewelry:shapes/block/lapidarygrinder.json"), out modeldata);
+            }
+            else if (type.Equals("shaft"))
+            {
+                capi.Tesselator.TesselateShape("jewelgrinder-shaft", Shape.TryGet(this.Api, "canjewelry:shapes/block/lapidarygrinder-shaft.json"), out modeldata, TexSource(capi, block));
             }
             else if (type.Equals("top"))
             {
                 //((ICoreClientAPI)this.Api).Tesselator.TesselateShape((CollectibleObject)block, Shape.TryGet(this.Api, "canmods:shapes/block/jewelgrinder-top.json"), out modeldata);
-                ((ICoreClientAPI)this.Api).Tesselator.TesselateShape("jewelgrinder-top", Shape.TryGet(this.Api, "canjewelry:shapes/block/jewelgrinder-top.json"), out modeldata, (ITexPositionSource)this, new Vec3f(0.0f, block.Shape.rotateY, 0.0f));
+                // Without a grind layer only the bare platen is drawn.
+                string[] elements = InputSlot.Empty ? EmptyTopElements : null;
+                capi.Tesselator.TesselateShape("jewelgrinder-top", Shape.TryGet(this.Api, "canjewelry:shapes/block/lapidarygrinder-top.json"), out modeldata, TexSource(capi, block), new Vec3f(0.0f, block.Shape.rotateY, 0.0f), 0, 0, 0, null, elements);
                // ((ICoreClientAPI)this.Api).Tesselator.TesselateShape((CollectibleObject)block, Shape.TryGet(this.Api, "canmods:shapes/block/jewelgrinder-top.json"), out modeldata);
             }
             return modeldata;
@@ -503,13 +483,15 @@ namespace canjewelry.src.jewelry
                 ItemStack activeItemStack = activeSlot.Itemstack;
                 AssetLocation item_code = activeSlot.Itemstack.Collectible.Code;
 
-                if(activeItemStack.Item is not CANCutGemItem)
+                // Carved pieces go through the same two stages, gaining luster instead of buffs.
+                bool polishable = CANCarving.IsPolishable(activeItemStack);
+                if(activeItemStack.Item is not CANCutGemItem && !polishable)
                 {
                     return;
                 }
 
                 ITreeAttribute cutGemTree = activeItemStack.Attributes.GetTreeAttribute(CANJWConstants.CUT_GEM_TREE);
-                if (cutGemTree == null)
+                if (cutGemTree == null && !polishable)
                 {
                     return;
                 }
@@ -522,11 +504,15 @@ namespace canjewelry.src.jewelry
                     return;
                 }
 
-                if (!activeSlot.Itemstack.Attributes.HasAttribute("cangrindlayerinfo"))
+                if (!activeSlot.Itemstack.Attributes.HasAttribute(CANJWConstants.GRIND_LAYER_INFO))
                 {
 
                     cutGemTree = activeItemStack.Attributes.GetTreeAttribute(CANJWConstants.CUT_GEM_TREE);
-                    if (cutGemTree != null)
+                    if (polishable)
+                    {
+                        if (activeItemStack.Attributes.GetBool(CANJWConstants.POLISHED, false)) return;
+                    }
+                    else if (cutGemTree != null)
                     {
                         if (cutGemTree.GetBool(CANJWConstants.GEM_FULL_PROCESSED, false))
                         {
@@ -544,39 +530,39 @@ namespace canjewelry.src.jewelry
 
                     ITreeAttribute tree = new TreeAttribute();
 
-                    tree.SetInt("grindtype", 1);
-                    tree.SetInt("grindcounter", EncrustableCB.FireGrindStageStartEvent(player, activeItemStack, 1, canjewelry.config.grinderStage1Counter));
-                    activeItemStack.Attributes["cangrindlayerinfo"] = tree;
+                    tree.SetInt(CANJWConstants.GRIND_TYPE, 1);
+                    tree.SetInt(CANJWConstants.GRIND_COUNTER, EncrustableCB.FireGrindStageStartEvent(player, activeItemStack, 1, canjewelry.config.grinderStage1Counter));
+                    activeItemStack.Attributes[CANJWConstants.GRIND_LAYER_INFO] = tree;
                     return;
                 }
-                ITreeAttribute itree = activeSlot.Itemstack.Attributes.GetTreeAttribute("cangrindlayerinfo");
-                if (itree.GetInt("grindtype") == this.getGrindLayerType())
+                ITreeAttribute itree = activeSlot.Itemstack.Attributes.GetTreeAttribute(CANJWConstants.GRIND_LAYER_INFO);
+                if (itree.GetInt(CANJWConstants.GRIND_TYPE) == this.getGrindLayerType())
                 {
                     this.InputStack.Collectible.DamageItem(canjewelry.sapi.World, player.Entity, this.InputSlot);
-                    float grindSpeed = this.GrindSpeed;
-                    float num1 = 2f * grindSpeed;
-                    float num2 = 10f * grindSpeed;
-                    float num3 = 2f * grindSpeed;
-                    float num4 = 35f * grindSpeed;
-                    gemTypeToColor.TryGetValue(activeItemStack.Collectible.Variant["gemtype"], out int colorParticles);
-                    if (colorParticles == 0) colorParticles = -421266951;
-
-                    BEJewelGrinder.FlourDustParticles.Color = colorParticles;
-                    BEJewelGrinder.FlourParticles.Color = colorParticles;
-                    BEJewelGrinder.FlourDustParticles.MinQuantity = num1;
-                    BEJewelGrinder.FlourDustParticles.AddQuantity = num2;
-                    BEJewelGrinder.FlourDustParticles.MinPos.Set((double)this.Pos.X - 1.0 / 32.0, (double)this.Pos.Y + 11.0 / 16.0, (double)this.Pos.Z - 1.0 / 32.0);
-                    BEJewelGrinder.FlourDustParticles.MinVelocity.Set(-0.1f, 0.0f, -0.1f);
-                    BEJewelGrinder.FlourDustParticles.AddVelocity.Set(0.2f, 0.2f, 0.2f);
-                    BEJewelGrinder.FlourParticles.MinPos.Set((double)this.Pos.X - 1.0 / 32.0, (double)this.Pos.Y + 11.0 / 16.0, (double)this.Pos.Z - 1.0 / 32.0);
-                    BEJewelGrinder.FlourParticles.AddQuantity = num4;
-                    BEJewelGrinder.FlourParticles.MinQuantity = num3;
-                    this.Api.World.SpawnParticles((IParticlePropertiesProvider)BEJewelGrinder.FlourParticles);
-                    this.Api.World.SpawnParticles((IParticlePropertiesProvider)BEJewelGrinder.FlourDustParticles);
-                    if (itree.GetInt("grindcounter") <= 1)
+                    // For everyone else nearby; the grinding player spawns a steadier stream client-side.
+                    this.Api.World.SpawnParticles(this.MakeContactParticles(player, activeItemStack, this.GrindSpeed, 4f), player);
+                    if (itree.GetInt(CANJWConstants.GRIND_COUNTER) <= 1 && polishable)
+                    {
+                        int polishStage = itree.GetInt(CANJWConstants.GRIND_TYPE);
+                        float luster = CANCarving.LusterAfterStage(canjewelry.config.Carving, polishStage);
+                        activeItemStack.Attributes.SetFloat(CANJWConstants.LUSTER,
+                            Math.Max(luster, activeItemStack.Attributes.GetFloat(CANJWConstants.LUSTER)));
+                        if (polishStage == 2)
+                        {
+                            activeItemStack.Attributes.RemoveAttribute(CANJWConstants.GRIND_LAYER_INFO);
+                            activeItemStack.Attributes.SetBool(CANJWConstants.POLISHED, true);
+                        }
+                        else
+                        {
+                            itree.SetInt(CANJWConstants.GRIND_TYPE, polishStage + 1);
+                            itree.SetInt(CANJWConstants.GRIND_COUNTER, EncrustableCB.FireGrindStageStartEvent(player, activeItemStack, polishStage + 1, canjewelry.config.grinderStage2Counter));
+                        }
+                        activeSlot.MarkDirty();
+                    }
+                    else if (itree.GetInt(CANJWConstants.GRIND_COUNTER) <= 1)
                     {
                         cutGemTree = activeItemStack.Attributes.GetTreeAttribute(CANJWConstants.CUT_GEM_TREE);
-                        int grindStage = itree.GetInt("grindtype");
+                        int grindStage = itree.GetInt(CANJWConstants.GRIND_TYPE);
                         // An unknown cutting type or a short multiplier array used to throw here.
                         canjewelry.config.CuttingAttributesDict.TryGetValue(cutGemTree.GetString(CANJWConstants.CUTTING_TYPE), out var cuttingAttributes);
                         float stageMult = cuttingAttributes?.GrindingBuffIncreaseMultipliers != null
@@ -590,22 +576,22 @@ namespace canjewelry.src.jewelry
                             currentValues[i] = currentValues[i] * stageMult * companionMult;
                         }
                         (cutGemTree[CANJWConstants.ENCRUSTABLE_BUFFS_VALUES] as FloatArrayAttribute).value = currentValues;
-                        if (itree.GetInt("grindtype") == 2)
+                        if (itree.GetInt(CANJWConstants.GRIND_TYPE) == 2)
                         {
-                            activeItemStack.Attributes.RemoveAttribute("cangrindlayerinfo");
+                            activeItemStack.Attributes.RemoveAttribute(CANJWConstants.GRIND_LAYER_INFO);
                             cutGemTree.SetBool(CANJWConstants.GEM_FULL_PROCESSED, true);
                             activeSlot.MarkDirty();
                             return;
                         }
-                        int nextStage = itree.GetInt("grindtype") + 1;
-                        itree.SetInt("grindtype", nextStage);
-                        itree.SetInt("grindcounter", EncrustableCB.FireGrindStageStartEvent(player, activeItemStack, nextStage, canjewelry.config.grinderStage2Counter));
+                        int nextStage = itree.GetInt(CANJWConstants.GRIND_TYPE) + 1;
+                        itree.SetInt(CANJWConstants.GRIND_TYPE, nextStage);
+                        itree.SetInt(CANJWConstants.GRIND_COUNTER, EncrustableCB.FireGrindStageStartEvent(player, activeItemStack, nextStage, canjewelry.config.grinderStage2Counter));
                         player.InventoryManager.ActiveHotbarSlot.MarkDirty();
                         //activeSlot.MarkDirty();
                     }
                     else
                     {
-                        itree.SetInt("grindcounter", itree.GetInt("grindcounter") - 1);
+                        itree.SetInt(CANJWConstants.GRIND_COUNTER, itree.GetInt(CANJWConstants.GRIND_COUNTER) - 1);
                         player.InventoryManager.ActiveHotbarSlot.MarkDirty();
                         return;
                     }
@@ -622,66 +608,6 @@ namespace canjewelry.src.jewelry
         public void StopGrindSound()
         {
             ambientSound?.Stop();
-        }
-
-        ~BEJewelGrinder()
-        {
-            if (this.ambientSound == null)
-                return;
-            this.ambientSound.Dispose();
-        }
-        protected TextureAtlasPosition getOrCreateTexPos(AssetLocation texturePath)
-        {
-            TextureAtlasPosition texpos = (this.Api as ICoreClientAPI).BlockTextureAtlas[texturePath];
-            if (texpos == null)
-            {
-                IAsset texAsset = this.Api.Assets.TryGet(texturePath.Clone().WithPathPrefixOnce("textures/").WithPathAppendixOnce(".png"), true);
-                if (texAsset != null)
-                {
-                    int num;
-                    (this.Api as ICoreClientAPI).BlockTextureAtlas.GetOrInsertTexture(texturePath, out num, out texpos, () => texAsset.ToBitmap(this.Api as ICoreClientAPI), 0.005f);
-                }
-                else
-                {
-                    /*this.Api.World.Logger.Warning("For render in shield {0}, require texture {1}, but no such texture found.", new object[]
-                    {
-                        this.Code,
-                        texturePath
-                    });*/
-                }
-            }
-            return texpos;
-        }    
-        private void setRenderer()
-        {
-            ICoreAPI api = this.Api;
-            if ((api != null ? (api.Side == EnumAppSide.Client ? 1 : 0) : 0) == 0)
-                return;
-            if (this.renderer != null)
-            {
-                this.renderer.meshref.Dispose();
-                this.renderer.meshref = (api as ICoreClientAPI).Render.UploadMesh(this.GenMesh("top"));
-                this.renderer.ShouldRender = true;
-                return;
-            }
-            else
-            {
-                this.renderer = new JewelGrinderTopRenderer(this.Api as ICoreClientAPI, this, this.Pos, this.GenMesh("top"));
-            }
-           
-            this.renderer.mechPowerPart = this.mpc;
-            (this.Api as ICoreClientAPI).Event.RegisterRenderer((IRenderer)this.renderer, EnumRenderStage.Opaque, "jewelgrinder-top");
-            (this.Api as ICoreClientAPI).Event.RegisterRenderer((IRenderer)this.renderer, EnumRenderStage.ShadowFar, "jewelgrinder-top");
-            (this.Api as ICoreClientAPI).Event.RegisterRenderer((IRenderer)this.renderer, EnumRenderStage.ShadowNear, "jewelgrinder-top");
-            this.renderer.ShouldRender = true;
-        }       
-        public string GetMeshCacheKey(ItemStack itemstack)
-        {
-            if (inventory[0].Itemstack != null)
-            {
-                return inventory[0].Itemstack?.Collectible.LastCodePart();
-            }
-            return "-";
         }
     }
 }

@@ -11,14 +11,40 @@ namespace canjewelry.src.api
     /// are built in StartPre - register from your StartPre at a lower ExecuteOrder to land in the
     /// config file on the first start; later registrations only warn.
     /// </summary>
+    /// <remarks>
+    /// Static, so in a local game the client and the server thread both write here. Every write
+    /// holds <see cref="sync"/> and every read hands out a copy taken under it.
+    /// </remarks>
     public static class CANJewelryRegistry
     {
+        private static readonly object sync = new object();
+
         private static readonly Dictionary<string, int[]> extraSocketCounts = new Dictionary<string, int[]>();
         private static readonly Dictionary<string, Config.CustomVariantSocketsTiers> extraVariantSockets
             = new Dictionary<string, Config.CustomVariantSocketsTiers>();
         private static readonly Dictionary<string, HashSet<string>> extraItemGroupMembers
             = new Dictionary<string, HashSet<string>>();
         private static readonly List<string> materialAttributeKeys = new List<string>();
+        private static readonly Dictionary<string, float> extraCaratBudgets = new Dictionary<string, float>();
+
+        internal static IReadOnlyDictionary<string, float> ExtraCaratBudgets
+        {
+            get { lock (sync) return new Dictionary<string, float>(extraCaratBudgets); }
+        }
+
+        /// <summary>
+        /// How many carats of gems all sockets of matching items may hold together, e.g.
+        /// <c>RegisterDefaultCaratBudget("canjewelryadornments:ring-trinity-*", 3.75f)</c>: three
+        /// sockets that fit 1.5 ct each, but not three such gems at once. The config's
+        /// GemCarats.CaratBudgets and an item's "cancaratbudget" attribute win over this; the
+        /// config's CaratBudgetEnabled turns budgets off altogether. Read at encrusting time, so
+        /// registering late is fine.
+        /// </summary>
+        public static void RegisterDefaultCaratBudget(string itemCodeWildcard, float carats)
+        {
+            if (string.IsNullOrEmpty(itemCodeWildcard) || carats <= 0) return;
+            lock (sync) extraCaratBudgets[itemCodeWildcard] = carats;
+        }
 
         /// <summary>
         /// Set once the core has consumed the registry; only controls warnings. Cleared by the
@@ -31,16 +57,37 @@ namespace canjewelry.src.api
         /// <summary>Set by the core so late registrations can be reported. May be null.</summary>
         internal static ILogger Logger { get; set; }
 
-        internal static IReadOnlyDictionary<string, int[]> ExtraSocketCounts => extraSocketCounts;
+        internal static IReadOnlyDictionary<string, int[]> ExtraSocketCounts
+        {
+            get { lock (sync) return new Dictionary<string, int[]>(extraSocketCounts); }
+        }
+
         internal static IReadOnlyCollection<Config.CustomVariantSocketsTiers> ExtraVariantSockets
-            => extraVariantSockets.Values;
-        internal static IReadOnlyDictionary<string, HashSet<string>> ExtraItemGroupMembers => extraItemGroupMembers;
+        {
+            get { lock (sync) return new List<Config.CustomVariantSocketsTiers>(extraVariantSockets.Values); }
+        }
+
+        internal static IReadOnlyDictionary<string, HashSet<string>> ExtraItemGroupMembers
+        {
+            get
+            {
+                lock (sync)
+                {
+                    var copy = new Dictionary<string, HashSet<string>>(extraItemGroupMembers.Count);
+                    foreach (var pair in extraItemGroupMembers) copy[pair.Key] = new HashSet<string>(pair.Value);
+                    return copy;
+                }
+            }
+        }
 
         /// <summary>
         /// Material attribute keys, in priority order: the core's base set first, then whatever
         /// content mods added. Read by CANItemWearable when naming an item.
         /// </summary>
-        public static IReadOnlyList<string> MaterialAttributeKeys => materialAttributeKeys;
+        public static IReadOnlyList<string> MaterialAttributeKeys
+        {
+            get { lock (sync) return materialAttributeKeys.ToArray(); }
+        }
 
         /// <summary>
         /// Default socket layout for items matching a wildcard code, e.g.
@@ -51,7 +98,8 @@ namespace canjewelry.src.api
         {
             if (string.IsNullOrEmpty(itemCodeWildcard) || socketTiers == null) return;
             if (Sealed) WarnIfSealed(nameof(RegisterDefaultSockets), itemCodeWildcard, Assembly.GetCallingAssembly());
-            extraSocketCounts[itemCodeWildcard] = (int[])socketTiers.Clone();
+            int[] copy = (int[])socketTiers.Clone();
+            lock (sync) extraSocketCounts[itemCodeWildcard] = copy;
         }
 
         /// <summary>
@@ -79,7 +127,8 @@ namespace canjewelry.src.api
                 copy[pair.Key] = (int[])pair.Value.Clone();
             }
 
-            extraVariantSockets[itemCode] = new Config.CustomVariantSocketsTiers(itemCode, variantKey, copy);
+            var entry = new Config.CustomVariantSocketsTiers(itemCode, variantKey, copy);
+            lock (sync) extraVariantSockets[itemCode] = entry;
         }
 
         /// <summary>
@@ -92,14 +141,17 @@ namespace canjewelry.src.api
             if (string.IsNullOrEmpty(groupName) || codeFragments == null || codeFragments.Length == 0) return;
             if (Sealed) WarnIfSealed(nameof(RegisterItemGroupMembers), groupName, Assembly.GetCallingAssembly());
 
-            if (!extraItemGroupMembers.TryGetValue(groupName, out var set))
+            lock (sync)
             {
-                set = new HashSet<string>();
-                extraItemGroupMembers[groupName] = set;
-            }
-            foreach (string fragment in codeFragments)
-            {
-                if (!string.IsNullOrEmpty(fragment)) set.Add(fragment);
+                if (!extraItemGroupMembers.TryGetValue(groupName, out var set))
+                {
+                    set = new HashSet<string>();
+                    extraItemGroupMembers[groupName] = set;
+                }
+                foreach (string fragment in codeFragments)
+                {
+                    if (!string.IsNullOrEmpty(fragment)) set.Add(fragment);
+                }
             }
         }
 
@@ -110,10 +162,13 @@ namespace canjewelry.src.api
         public static void RegisterMaterialAttributeKeys(params string[] attributeKeys)
         {
             if (attributeKeys == null) return;
-            foreach (string key in attributeKeys)
+            lock (sync)
             {
-                if (string.IsNullOrEmpty(key) || materialAttributeKeys.Contains(key)) continue;
-                materialAttributeKeys.Add(key);
+                foreach (string key in attributeKeys)
+                {
+                    if (string.IsNullOrEmpty(key) || materialAttributeKeys.Contains(key)) continue;
+                    materialAttributeKeys.Add(key);
+                }
             }
         }
 
@@ -124,11 +179,14 @@ namespace canjewelry.src.api
         internal static void SeedMaterialAttributeKeys(params string[] attributeKeys)
         {
             if (attributeKeys == null) return;
-            for (int i = 0; i < attributeKeys.Length; i++)
+            lock (sync)
             {
-                string key = attributeKeys[i];
-                if (string.IsNullOrEmpty(key) || materialAttributeKeys.Contains(key)) continue;
-                materialAttributeKeys.Insert(i, key);
+                for (int i = 0; i < attributeKeys.Length; i++)
+                {
+                    string key = attributeKeys[i];
+                    if (string.IsNullOrEmpty(key) || materialAttributeKeys.Contains(key)) continue;
+                    materialAttributeKeys.Insert(Math.Min(i, materialAttributeKeys.Count), key);
+                }
             }
         }
 

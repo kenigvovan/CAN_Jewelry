@@ -26,7 +26,6 @@ using Vintagestory.Server;
 
 namespace canjewelry.src.harmony
 {
-    [HarmonyPatch]
     public class harmPatch
     {
         /***
@@ -67,7 +66,7 @@ namespace canjewelry.src.harmony
                 context = new Context(textSurface);
             }
             
-            ITreeAttribute encrustTree = slot.Itemstack.Attributes.GetTreeAttribute("canencrusted");
+            ITreeAttribute encrustTree = slot.Itemstack.Attributes.GetTreeAttribute(CANJWConstants.ITEM_ENCRUSTED_STRING);
             if (encrustTree == null)
             {
                 return;
@@ -77,12 +76,12 @@ namespace canjewelry.src.harmony
             {
                 
                 ITreeAttribute socketSlot = encrustTree.GetTreeAttribute("slot" + i.ToString());
-                if (socketSlot == null || string.IsNullOrEmpty(socketSlot.GetString("gemtype")))
+                if (socketSlot == null || string.IsNullOrEmpty(socketSlot.GetString(CANJWConstants.GEM_TYPE_IN_SOCKET)))
                 {
                     continue;
                 }
 
-                if(!canjewelry.gems_textures.TryGetValue(socketSlot.GetString("gemtype"), out string assetPath))
+                if(!canjewelry.gems_textures.TryGetValue(socketSlot.GetString(CANJWConstants.GEM_TYPE_IN_SOCKET), out string assetPath))
                 {
                     continue;
                 }
@@ -145,7 +144,7 @@ namespace canjewelry.src.harmony
                         yield return new CodeInstruction(OpCodes.Ldarg_1);
                         yield return new CodeInstruction(OpCodes.Callvirt, GetItemStackFromItemSlot);
                         yield return new CodeInstruction(OpCodes.Callvirt, GetAttributesFromItemStack);
-                        yield return new CodeInstruction(OpCodes.Ldstr, "canencrusted");
+                        yield return new CodeInstruction(OpCodes.Ldstr, CANJWConstants.ITEM_ENCRUSTED_STRING);
                         yield return new CodeInstruction(OpCodes.Callvirt, HasAttributeITreeAttribute);
                         yield return new CodeInstruction(OpCodes.Brfalse_S, returnLabelNoAttribute);
 
@@ -171,7 +170,7 @@ namespace canjewelry.src.harmony
                     yield return new CodeInstruction(OpCodes.Ldarg_1);
                     yield return new CodeInstruction(OpCodes.Callvirt, GetItemStackFromItemSlot);
                     yield return new CodeInstruction(OpCodes.Callvirt, GetAttributesFromItemStack);
-                    yield return new CodeInstruction(OpCodes.Ldstr, "canencrusted");
+                    yield return new CodeInstruction(OpCodes.Ldstr, CANJWConstants.ITEM_ENCRUSTED_STRING);
                     yield return new CodeInstruction(OpCodes.Callvirt, HasAttributeITreeAttribute);
                     yield return new CodeInstruction(OpCodes.Brfalse_S, returnLabelNoAttribute2);
 
@@ -208,14 +207,63 @@ namespace canjewelry.src.harmony
         bool withDebugInfo)
         {
             ItemStack itemstack = inSlot.Itemstack;
-            if (itemstack.Attributes.HasAttribute("canencrusted"))
-            {             
-                ITreeAttribute tree = itemstack.Attributes.GetTreeAttribute("canencrusted");
+            if (itemstack.Attributes.HasAttribute(CANJWConstants.LUSTER))
+            {
+                dsc.AppendLine(Lang.Get("canjewelry:item-luster", (int)Math.Round(itemstack.Attributes.GetFloat(CANJWConstants.LUSTER) * 100)));
+            }
+            ITreeAttribute polishing = CANCarving.IsPolishable(itemstack) ? itemstack.Attributes.GetTreeAttribute(CANJWConstants.GRIND_LAYER_INFO) : null;
+            if (polishing != null)
+            {
+                dsc.AppendLine(Lang.Get("canjewelry:grinding-process-stage", polishing.GetInt(CANJWConstants.GRIND_TYPE)));
+                dsc.AppendLine(Lang.Get("canjewelry:grinding-process-percent", string.Format("{0:0}", (20 - polishing.GetInt(CANJWConstants.GRIND_COUNTER)) / 20.0 * 100)));
+            }
+            if (!itemstack.Attributes.HasAttribute(CANJWConstants.ITEM_ENCRUSTED_STRING))
+            {
+                // No sockets yet: still say how much the piece will take, from its type (a ring's
+                // cancaratbudget) or the config, so a fresh piece is not silent about it.
+                float? emptyBudget = CANGemAppraisal.BudgetOf(canjewelry.config.GemCarats, itemstack);
+                if (emptyBudget != null)
+                {
+                    dsc.AppendLine(Lang.Get("canjewelry:item-carve-budget", CANGemAppraisalCB.FormatCarats(emptyBudget.Value)));
+                }
+            }
+            if (itemstack.Attributes.HasAttribute(CANJWConstants.ITEM_ENCRUSTED_STRING))
+            {
+                ITreeAttribute tree = itemstack.Attributes.GetTreeAttribute(CANJWConstants.ITEM_ENCRUSTED_STRING);
                 int maxSocketsNumber = EncrustableCB.GetMaxAmountSockets(itemstack);
-                int canHaveNsocketsMore = maxSocketsNumber - tree.GetInt("socketsnumber");
+                int canHaveNsocketsMore = maxSocketsNumber - tree.GetInt(CANJWConstants.SOCKET_ADDED_NUMBER);
                 if (canHaveNsocketsMore > 0)
                 {
                     dsc.Append(Lang.Get("canjewelry:item-can-have-n-sockets", canHaveNsocketsMore)).Append("\n");
+                }
+                var caratsCfg = canjewelry.config.GemCarats;
+                float? budget = CANGemAppraisal.BudgetOf(caratsCfg, itemstack);
+                if (budget != null)
+                {
+                    float used = CANGemAppraisal.CaratsInSockets(caratsCfg, itemstack, -1);
+                    float free = Math.Max(0, budget.Value - used);
+                    dsc.Append(Lang.Get("canjewelry:item-carat-budget-free",
+                        CANGemAppraisalCB.FormatCarats(used),
+                        CANGemAppraisalCB.FormatCarats(budget.Value),
+                        CANGemAppraisalCB.FormatCarats(free))).Append("\n");
+
+                    // The heaviest gem that goes in right now: the free budget, but no more than the
+                    // largest empty socket holds. Only by carats - in tier mode a socket has no weight.
+                    if (free > 0 && caratsCfg != null && caratsCfg.CapacityByCarats)
+                    {
+                        float largestEmpty = 0;
+                        for (int i = 0; i < tree.GetInt(CANJWConstants.SOCKET_ADDED_NUMBER); i++)
+                        {
+                            ITreeAttribute socket = tree.GetTreeAttribute("slot" + i);
+                            if (socket == null || !string.IsNullOrEmpty(socket.GetString(CANJWConstants.GEM_TYPE_IN_SOCKET, ""))) continue;
+                            largestEmpty = Math.Max(largestEmpty, CANGemAppraisal.SocketCapacity(caratsCfg, socket.GetAsInt(CANJWConstants.ADDED_SOCKET_TYPE)));
+                        }
+                        if (largestEmpty > 0)
+                        {
+                            dsc.Append(Lang.Get("canjewelry:item-carat-fits",
+                                CANGemAppraisalCB.FormatCarats(Math.Min(free, largestEmpty)))).Append("\n");
+                        }
+                    }
                 }
                 if (!canjewelry.config.TurnOffBuffs)
                 {
@@ -226,31 +274,35 @@ namespace canjewelry.src.harmony
                         {
                             continue;
                         }
-                        // The tier line in the colour of its tier. The font tag used to be closed
-                        // immediately and the text written after it, so the colour applied to
-                        // nothing at all; and the tier is 1-based while the colour list is not, so
-                        // an unusual tier is kept inside the list rather than indexed blindly.
-                        int socketTier = treeSlot.GetAsInt("sockettype");
-                        string[] tierColors = canjewelry.config.socketTiersColors;
-                        string tierColor = tierColors != null && tierColors.Length > 0
-                            ? tierColors[GameMath.Clamp(socketTier - 1, 0, tierColors.Length - 1)]
-                            : null;
+                        // The tier line in the colour of its tier.
+                        int socketTier = treeSlot.GetAsInt(CANJWConstants.ADDED_SOCKET_TYPE);
                         string tierText = Lang.Get("canjewelry:item-socket-tier", socketTier);
-
-                        if (tierColor == null) dsc.Append(tierText);
-                        else dsc.Append("<font color=\"#").Append(tierColor).Append("\">").Append(tierText).Append("</font>");
-                        dsc.Append("\n");
-                        if (treeSlot.GetString("gemtype") != "")
+                        // The capacity goes after the coloured tier, in the tooltip's own colour:
+                        // in a dark tier colour it could not be read.
+                        string capacityText = "";
+                        if (caratsCfg != null && caratsCfg.CapacityByCarats)
                         {
+                            string capacity = CANGemAppraisalCB.FormatCarats(CANGemAppraisal.SocketCapacity(caratsCfg, socketTier));
+                            capacityText = treeSlot.GetString(CANJWConstants.GEM_TYPE_IN_SOCKET, "") != ""
+                                ? Lang.Get("canjewelry:socket-capacity-filled", CANGemAppraisalCB.FormatCarats(
+                                    CANGemSize.GetCutCarats(treeSlot, treeSlot.GetInt(CANJWConstants.ENCRUSTED_GEM_SIZE), caratsCfg)), capacity)
+                                : Lang.Get("canjewelry:socket-capacity", capacity);
+                        }
+
+                        dsc.Append(CANVtml.Color(tierText, CANVtml.TierColor(socketTier)));
+                        dsc.Append(capacityText).Append("\n");
+                        if (treeSlot.GetString(CANJWConstants.GEM_TYPE_IN_SOCKET) != "")
+                        {
+                            CANGemAppraisalCB.AppendCutInfo(dsc, treeSlot);
                             if (treeSlot.HasAttribute(CANJWConstants.GEM_ATTRIBUTE_BUFF))
                             {
-                                if (treeSlot.GetString(CANJWConstants.GEM_ATTRIBUTE_BUFF).Equals("maxhealthExtraPoints"))
+                                if (treeSlot.GetString(CANJWConstants.GEM_ATTRIBUTE_BUFF).Equals(CANBuffText.FlatBuff))
                                 {
-                                    dsc.Append(Lang.Get("canjewelry:socket-has-attribute", i, treeSlot.GetFloat(CANJWConstants.GEM_ATTRIBUTE_BUFF_VALUE))).Append(Lang.Get("canjewelry:buff-name-" + treeSlot.GetString(CANJWConstants.GEM_ATTRIBUTE_BUFF)));
+                                    dsc.Append(Lang.Get("canjewelry:socket-has-attribute", i, treeSlot.GetFloat(CANJWConstants.GEM_ATTRIBUTE_BUFF_VALUE))).Append(CANBuffText.Name(treeSlot.GetString(CANJWConstants.GEM_ATTRIBUTE_BUFF)));
                                 }
                                 else
                                 {
-                                    dsc.Append(Lang.Get("canjewelry:socket-has-attribute-percent", i, treeSlot.GetFloat(CANJWConstants.GEM_ATTRIBUTE_BUFF_VALUE) * 100)).Append(Lang.Get("canjewelry:buff-name-" + treeSlot.GetString(CANJWConstants.GEM_ATTRIBUTE_BUFF)));
+                                    dsc.Append(Lang.Get("canjewelry:socket-has-attribute-percent", i, treeSlot.GetFloat(CANJWConstants.GEM_ATTRIBUTE_BUFF_VALUE) * 100)).Append(CANBuffText.Name(treeSlot.GetString(CANJWConstants.GEM_ATTRIBUTE_BUFF)));
                                 }
                                 dsc.AppendLine();
                             }
@@ -262,16 +314,16 @@ namespace canjewelry.src.harmony
 
                                 for (int j = 0; j < buffNames.Length && j < buffValues.Length; j++)
                                 {
-                                    if (buffNames[j].Equals("maxhealthExtraPoints"))
+                                    if (buffNames[j].Equals(CANBuffText.FlatBuff))
                                     {
-                                        dsc.Append(Lang.Get("canjewelry:buff-name-" + buffNames[j])).Append(" +" + buffValues[j].ToString());
+                                        dsc.Append(CANBuffText.Name(buffNames[j])).Append(" +" + buffValues[j].ToString());
                                         dsc.AppendLine();
                                     }
                                     else
                                     {
                                         if (canjewelry.config.gems_buffs.TryGetValue(buffNames[j], out var buffValuesDict))
                                         {
-                                            dsc.Append(Lang.Get("canjewelry:buff-name-" + buffNames[j]));
+                                            dsc.Append(CANBuffText.Name(buffNames[j]));
                                             dsc.Append(buffValues[j] * 100 > 0 ? " +" + Math.Round(buffValues[j] * 100, 3) + "%" : " " + Math.Round(buffValues[j] * 100, 3) + "%");
                                             dsc.AppendLine();
                                         }
@@ -285,7 +337,7 @@ namespace canjewelry.src.harmony
             //if item has cutom variant handling or just normal canhavenumbersocket parameter, just print it in item's info
             else if(itemstack.ItemAttributes != null && 
                 (itemstack.ItemAttributes.KeyExists(CANJWConstants.CAN_CUSTOM_VARIANTS) ||
-                itemstack.ItemAttributes.KeyExists("canhavesocketsnumber")))
+                itemstack.ItemAttributes.KeyExists(CANJWConstants.SOCKETS_NUMBER_STRING)))
             {
                 int maxSocketsNumber = EncrustableCB.GetMaxAmountSockets(itemstack);
                 if (maxSocketsNumber > 0)
@@ -361,6 +413,31 @@ namespace canjewelry.src.harmony
         }
 
         private static GuiDialogCharacterBase characterDialog;
+
+        // The dialog belongs to the game's client; holding it past mod unload keeps it alive.
+        internal static void ForgetCharacterDialog() => characterDialog = null;
+
+        // The colour the game gives the clothing slots an item fits (GuiDialogCharacter.HighlightSlots).
+        private const string FittingSlotColor = "#5fbed4";
+
+        /// <summary>
+        /// Lights up the extra jewelry slots the item on the mouse, or under it, would go into - the
+        /// same rule and colour the dialog uses for its own clothing slots. The slot grid reads the
+        /// colour as it draws, so nothing needs recomposing.
+        /// </summary>
+        public static void Postfix_GuiDialogCharacter_HighlightSlots()
+        {
+            IPlayer player = canjewelry.capi?.World?.Player;
+            IInventory inv = player == null ? null : canjewelry.GetAdditionalJewelryInventory(player);
+            if (inv == null) return;
+
+            ItemSlot mouseSlot = player.InventoryManager.MouseItemSlot;
+            ItemSlot target = mouseSlot.Empty ? (player.InventoryManager.CurrentHoveredSlot ?? mouseSlot) : mouseSlot;
+            foreach (ItemSlot slot in inv)
+            {
+                slot.HexBackgroundColor = target?.Itemstack != null && slot.CanHold(target) ? FittingSlotColor : null;
+            }
+        }
 
         // One instance, so the tab can be found again among the handlers by reference.
         private static readonly Action<GuiComposer> additionalJewelryTabHandler = composeAdditionalJewelryTab;
@@ -449,57 +526,48 @@ namespace canjewelry.src.harmony
                 }
             }
         }
-        public static int lineCounter = 0;
-        public static StringBuilder BuildText()
-        {
-            StringBuilder sb = new StringBuilder();
+        // Stats where less is better: a drop there is good news.
+        private static readonly HashSet<string> LowerIsBetterStats = new() { "hungerrate", "armorDurabilityLoss", "armorWalkSpeedAffectedness" };
 
-            var player = canjewelry.capi.World.Player;
-            var playerAttributes = player.Entity.WatchedAttributes;
-            lineCounter = 0;
-            if (playerAttributes.Keys.Contains("stats"))
-            {
-                var stats = playerAttributes.GetTreeAttribute("stats");
-                foreach(var it in canjewelry.config.buffs_to_show_gui)
-                {
-                    if(stats.HasAttribute(it))
-                    {
-                        lineCounter++;
-                        sb.AppendLine(Lang.Get("canjewelry:buff-name-" + it) + " " + player.Entity.Stats[it].GetBlended());
-                    }
-                    
-                }
-            }
-
-            return sb;
-        }
-        public static List<string>GetPlayerBuffCellElements()
+        /// <summary>
+        /// The stats that differ from neutral, as name and change: "+5%" for a multiplier (neutral
+        /// 1), "+3" for a flat sum (neutral 0). The raw blended value ("1.0499999") said little.
+        /// </summary>
+        private static List<(string Name, string Value, bool Good)> GetPlayerStatChanges()
         {
-            List<string> cellElements = new List<string>();
+            var rows = new List<(string Name, string Value, bool Good)>();
             var player = canjewelry.capi.World.Player;
-            var playerAttributes = player.Entity.WatchedAttributes;
-            if (playerAttributes.Keys.Contains("stats"))
+            ITreeAttribute stats = player.Entity.WatchedAttributes.GetTreeAttribute("stats");
+            if (stats == null) return rows;
+
+            foreach (string key in canjewelry.config.buffs_to_show_gui)
             {
-                var stats = playerAttributes.GetTreeAttribute("stats");
-                foreach (var it in canjewelry.config.buffs_to_show_gui)
-                {
-                    if (stats.HasAttribute(it))
-                    {
-                        cellElements.Add(Lang.Get("canjewelry:buff-name-" + it) + ": " + player.Entity.Stats[it].GetBlended());                   
-                    }
-                }
+                if (!stats.HasAttribute(key)) continue;
+                var stat = player.Entity.Stats[key];
+                bool flat = stat.BlendType == EnumStatBlendType.FlatSum;
+                float change = stat.GetBlended() - (flat ? 0f : 1f);
+                if (Math.Abs(change) < 0.0005f) continue;
+
+                string value = flat
+                    ? (change > 0 ? "+" : "") + Math.Round(change, 1).ToString("0.#")
+                    : (change > 0 ? "+" : "") + Math.Round(change * 100, 1).ToString("0.#") + "%";
+                bool good = LowerIsBetterStats.Contains(key) ? change < 0 : change > 0;
+                // Lang names carry VTML font tags; static text would print them verbatim.
+                string name = CANVtml.Strip(CANBuffText.Name(key));
+                rows.Add((name, value, good));
             }
-            return cellElements;
+            rows.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
+            return rows;
         }
+
         private static void composeStatsTab(GuiComposer compo)
         {
             var mainBounds = ElementBounds.Fixed(0.0, 35.0, 355.0, 250);
-            var textBounds = mainBounds.FlatCopy();
             mainBounds.Alignment = EnumDialogArea.LeftTop;
             int insetDepth = 3;
             int insetWidth = (int)mainBounds.fixedWidth;
             int insetHeight = (int)mainBounds.fixedHeight;
-            int rowHeight = 25;
+            int rowHeight = 22;
 
             //compo.AddRichtext("hello", CairoFont.WhiteDetailText().WithLineHeightMultiplier(1.15).WithFontSize(16), mainBounds);
 
@@ -522,34 +590,78 @@ namespace canjewelry.src.harmony
                     }, scrollbarBounds, "scrollbar")
             .EndChildElements();
             GuiElementContainer scrollArea = compo.GetContainer("scroll-content");
-            var li = GetPlayerBuffCellElements();
-            foreach (var it in li)
+            var rows = GetPlayerStatChanges();
+            CairoFont nameFont = CairoFont.WhiteDetailText().WithFontSize(16);
+            const int valueWidth = 90;
+            if (rows.Count == 0)
             {
-                scrollArea.Add(new GuiElementRichtext(compo.Api, VtmlUtil.Richtextify(compo.Api,it, CairoFont.WhiteMediumText().WithFontSize(20)), containerRowBounds));
+                scrollArea.Add(new GuiElementStaticText(compo.Api, Lang.Get("canjewelry:stats-none"), EnumTextOrientation.Left,
+                    containerRowBounds.FlatCopy(), nameFont));
+            }
+            foreach (var row in rows)
+            {
+                ElementBounds nameBounds = containerRowBounds.FlatCopy().WithFixedWidth(insetWidth - valueWidth - 20);
+                ElementBounds valueBounds = containerRowBounds.FlatCopy().WithFixedWidth(valueWidth).WithFixedX(insetWidth - valueWidth - 20);
+                scrollArea.Add(new GuiElementStaticText(compo.Api, row.Name, EnumTextOrientation.Left, nameBounds, nameFont));
+                CairoFont valueFont = CairoFont.WhiteDetailText().WithFontSize(16)
+                    .WithColor(row.Good ? new double[] { 0.55, 0.88, 0.55, 1 } : new double[] { 1, 0.45, 0.4, 1 });
+                scrollArea.Add(new GuiElementStaticText(compo.Api, row.Value, EnumTextOrientation.Right, valueBounds, valueFont));
                 containerRowBounds = containerRowBounds.BelowCopy();
             }
             compo.Compose();
 
             // After composing dialog, need to set the scrolling area heights to enable scroll behavior
             float scrollVisibleHeight = (float)clipBounds.fixedHeight;
-            float scrollTotalHeight = rowHeight * li.Count;
+            float scrollTotalHeight = rowHeight * Math.Max(1, rows.Count);
             compo.GetScrollbar("scrollbar").SetHeights(scrollVisibleHeight, scrollTotalHeight);
 
             return;
         }
+        // Five columns, four rows: the tab has a fixed height, seven rows of three ran past it.
+        // Left outer, left inner, middle of the body, right inner, right outer.
+        private static readonly inventories.EnumCharacterAdditionalJewelryDressType?[][] AdditionalJewelryRows =
+        {
+            new inventories.EnumCharacterAdditionalJewelryDressType?[] { inventories.EnumCharacterAdditionalJewelryDressType.LeftEarrings, inventories.EnumCharacterAdditionalJewelryDressType.LeftEye, inventories.EnumCharacterAdditionalJewelryDressType.Hair, inventories.EnumCharacterAdditionalJewelryDressType.RightEye, inventories.EnumCharacterAdditionalJewelryDressType.RightEarrings },
+            new inventories.EnumCharacterAdditionalJewelryDressType?[] { inventories.EnumCharacterAdditionalJewelryDressType.LeftArm, null, inventories.EnumCharacterAdditionalJewelryDressType.Forehead, null, inventories.EnumCharacterAdditionalJewelryDressType.RightArm },
+            new inventories.EnumCharacterAdditionalJewelryDressType?[] { inventories.EnumCharacterAdditionalJewelryDressType.LeftWrist, inventories.EnumCharacterAdditionalJewelryDressType.LeftPalm, inventories.EnumCharacterAdditionalJewelryDressType.Nose, inventories.EnumCharacterAdditionalJewelryDressType.RightPalm, inventories.EnumCharacterAdditionalJewelryDressType.RightWrist },
+            new inventories.EnumCharacterAdditionalJewelryDressType?[] { inventories.EnumCharacterAdditionalJewelryDressType.LeftFoot, inventories.EnumCharacterAdditionalJewelryDressType.LeftAnkle, inventories.EnumCharacterAdditionalJewelryDressType.LowerTorso, inventories.EnumCharacterAdditionalJewelryDressType.RightAnkle, inventories.EnumCharacterAdditionalJewelryDressType.RightFoot },
+        };
+
         private static void composeAdditionalJewelryTab(GuiComposer compo)
         {
-            var mainBounds = ElementBounds.Fixed(0.0, 35.0, 355.0, 10);
-            var textBounds = mainBounds.FlatCopy();
-
-            //compo.AddStaticText("hello", CairoFont.WhiteDetailText(), textBounds);
-            var invBounds = textBounds.BelowCopy(20, 0).WithFixedSize(350, 250);
-            IInventory additionalJewelryInv = canjewelry.GetAdditionalJewelryInventory(canjewelry.capi.World.Player);
-
+            IInventory inv = canjewelry.GetAdditionalJewelryInventory(canjewelry.capi.World.Player);
             // The slot grid dereferences the inventory while composing.
-            if (additionalJewelryInv != null)
+            if (inv == null)
             {
-                compo.AddItemSlotGrid(additionalJewelryInv, new Action<object>(SendInvPacket), 6, invBounds, "invBounds");
+                compo.Compose();
+                return;
+            }
+
+            const double slotSize = 51, columnWidth = 71, labelHeight = 16, top = 36;
+            bool Shown(inventories.EnumCharacterAdditionalJewelryDressType? type)
+                => type != null && (int)type.Value < inv.Count;
+
+            void AddSlot(inventories.EnumCharacterAdditionalJewelryDressType type, int column, double y)
+            {
+                int id = (int)type;
+                double x = column * columnWidth;
+                compo.AddItemSlotGrid(inv, new Action<object>(SendInvPacket), 1, new[] { id },
+                    ElementBounds.Fixed(x + (columnWidth - slotSize) / 2, y, slotSize, slotSize), "canjewelryslot" + id);
+                // Own font per label: auto sizing shrinks it to fit the narrow column.
+                CairoFont font = CairoFont.WhiteDetailText().WithFontSize(11).WithOrientation(EnumTextOrientation.Center);
+                compo.AddStaticTextAutoFontSize(Lang.Get("canjewelry:extraslot-" + type), font,
+                    ElementBounds.Fixed(x, y + slotSize + 1, columnWidth, labelHeight));
+            }
+
+            double rowY = top;
+            foreach (var row in AdditionalJewelryRows)
+            {
+                if (!row.Any(Shown)) continue;
+                for (int column = 0; column < row.Length; column++)
+                {
+                    if (Shown(row[column])) AddSlot(row[column].Value, column, rowY);
+                }
+                rowY += slotSize + labelHeight + 4;
             }
             compo.Compose();
         }
@@ -571,11 +683,11 @@ namespace canjewelry.src.harmony
                 if (!found &&
                         codes[i].opcode == OpCodes.Ldloc_S && codes[i + 1].opcode == OpCodes.Callvirt && codes[i + 2].opcode == OpCodes.Ldstr && codes[i - 1].opcode == OpCodes.Brtrue_S)
                 {
-                    if(codes[i + 2].operand as string == "backpack")
+                    if(codes[i + 2].operand as string == GlobalConstants.backpackInvClassName)
                     {
                         yield return new CodeInstruction(OpCodes.Ldloc_S, codes[i].operand);
                         yield return new CodeInstruction(OpCodes.Callvirt, codes[i + 1].operand);
-                        yield return new CodeInstruction(OpCodes.Ldstr, "additionaljewelrycharacter");
+                        yield return new CodeInstruction(OpCodes.Ldstr, canjewelry.AdditionalJewelryInventory);
                         yield return new CodeInstruction(OpCodes.Call, codes[i + 3].operand);
                         yield return new CodeInstruction(OpCodes.Brtrue_S, returnLabelContinue);
                         found = true;

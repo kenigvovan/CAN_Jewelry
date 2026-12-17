@@ -37,7 +37,7 @@ namespace canjewelry.src.render
         {
             if (canjewelry.gems_textures == null) return null;
 
-            if (!canjewelry.gems_textures.TryGetValue(gemType, out string path))
+            if (string.IsNullOrEmpty(gemType) || !canjewelry.gems_textures.TryGetValue(gemType, out string path))
             {
                 canjewelry.gems_textures.TryGetValue(CANJWConstants.FALLBACK_GEM_TYPE, out path);
             }

@@ -1,0 +1,32 @@
+[
+	{
+		"ingredientPattern": "WG",
+		"ingredients": {
+			"G": { "type": "block", "code": "game:glass-plain" },
+			"W": {
+				"type": "item",
+				"code": "canjewelry:canwirehank-*",
+				"allowedVariants": [ "copper", "tinbronze", "bismuthbronze", "blackbronze", "silver", "gold", "iron" ],
+				"name": "metal"
+			}
+		},
+		"width": 2,
+		"height": 1,
+		"output": { "type": "item", "code": "canjewelry:canloupe-simple" }
+	},
+	{
+		"ingredientPattern": "WG",
+		"ingredients": {
+			"G": { "type": "block", "code": "game:glass-quartz" },
+			"W": {
+				"type": "item",
+				"code": "canjewelry:canwirehank-*",
+				"allowedVariants": [ "silver", "gold" ],
+				"name": "metal"
+			}
+		},
+		"width": 2,
+		"height": 1,
+		"output": { "type": "item", "code": "canjewelry:canloupe-fine" }
+	}
+]

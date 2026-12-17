@@ -7,8 +7,10 @@ using canjewelry.src.blocks;
 using canjewelry.src.cb;
 using canjewelry.src.CB;
 using canjewelry.src.items;
+using canjewelry.src.items.resource;
 using canjewelry.src.jewelry;
 using canjewelry.src.render;
+using canjewelry.src.utils;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Config;
@@ -31,8 +33,16 @@ namespace canjewelry.src.be
         ItemStack workItemStack;
         public int SelectedRecipeId = -1;
         public byte[,,] Voxels = new byte[16, 14, 16]; // Only the first 2 bits of each byte are used and serialized
+        /// <summary>
+        /// Height of the table top, in blocks: the work item's lowest layer lies on it. The shape,
+        /// the voxel selection boxes, the particles and <see cref="GemCuttingWorkItemRenderer"/> all
+        /// go by this one value.
+        /// </summary>
+        public const float TopY = 9 / 16f;
+        private const int TopVoxel = 9;
+
         // Temporary data
-        float voxYOff = 10 / 16f;
+        float voxYOff = TopY;
         Cuboidf[] selectionBoxes = new Cuboidf[1];
         public int OwnMetalTier;
         GemCuttingWorkItemRenderer workitemRenderer;
@@ -92,10 +102,12 @@ namespace canjewelry.src.be
         private ICoreClientAPI capi;
         public string stoneType = "granite";
         public string metalType = "copper";
+        // The cloth on the top; tables saved before it existed load as the green they always were.
+        public string matColor = BlockGemCuttingTable.DefaultMat;
 
         /// <summary>
-        /// The texture source for one mesh build: the block's own textures, with the stone and the
-        /// metal of this particular table pointed at the material it was built from.
+        /// The texture source for one mesh build: the block's own textures, with the stone, the
+        /// metal and the cloth of this particular table pointed at what it was built from.
         /// </summary>
         private CANTexSource TexSource()
         {
@@ -103,6 +115,7 @@ namespace canjewelry.src.be
                 "gem cutting table " + this.Block?.Code);
             source.Overrides["granite"] = new AssetLocation("game:block/stone/polishedrock/" + this.stoneType + ".png");
             source.Overrides["iron"] = new AssetLocation("game:block/metal/sheet/" + this.metalType + "1.png");
+            source.Overrides["mat"] = BlockGemCuttingTable.MatTexture(this.matColor);
             return source;
         }
 
@@ -119,16 +132,20 @@ namespace canjewelry.src.be
                 return null;
             }
 
-            string key = this.stoneType + "-" + this.metalType;
+            string key = this.stoneType + "-" + this.metalType + "-" + this.matColor + "-" + (int)Math.Round(this.MeshAngle * GameMath.RAD2DEG);
             if (meshes.TryGetValue(key, out MeshData mesh)) return mesh;
 
-            return meshes[key] = GenMesh(this.Api as ICoreClientAPI, null, tesselator, TexSource());
+            mesh = GenMesh(this.Api as ICoreClientAPI, null, tesselator, TexSource());
+            // Only the table turns: its top is square and the voxel grid covers all of it, so the
+            // work item stays on the world axes whichever way the table faces.
+            mesh?.Rotate(new Vec3f(0.5f, 0f, 0.5f), 0f, this.MeshAngle, 0f);
+            return meshes[key] = mesh;
         }
         public MeshData GenMesh(ICoreClientAPI capi, Shape shape = null, ITesselatorAPI tesselator = null, ITexPositionSource textureSource = null)
         {
             if (shape == null)
             {
-                shape = Vintagestory.API.Common.Shape.TryGet(capi, "canjewelry:shapes/block/gemcuttingtable.json").Clone();
+                shape = Vintagestory.API.Common.Shape.TryGet(capi, BlockGemCuttingTable.ShapePath)?.Clone();
             }
 
             if (shape == null)
@@ -146,6 +163,9 @@ namespace canjewelry.src.be
             base.Initialize(api);
 
             workItemStack?.ResolveBlockOrItem(api.World);
+            // Read from the tree before Initialize, like the work item: unresolved, its collectible
+            // is null, and handing it out took the client down.
+            returnOnCancelStack?.ResolveBlockOrItem(api.World);
 
             if (api is ICoreClientAPI capi)
             {
@@ -187,6 +207,11 @@ namespace canjewelry.src.be
                     FinishCut(byPlayer, mistakes);
                     return false;
                 }
+                if (SelectedRecipe != null && CANCarving.IsCarving(workItemStack))
+                {
+                    FinishCut(byPlayer, 0, roughCarve: true);
+                    return false;
+                }
             }
 
 
@@ -195,7 +220,10 @@ namespace canjewelry.src.be
                 return RotateWorkItem(byPlayer.Entity.Controls.ShiftKey);
             }
 
-            if (byPlayer.Entity.Controls.ShiftKey)
+            // Bone and antler are ground storable, and with shift held the game hands the click to
+            // the item first, so carving materials go on without it.
+            bool carvableInHand = CANCarving.IsCarvable(byPlayer.InventoryManager.ActiveHotbarSlot.Itemstack?.Collectible);
+            if (byPlayer.Entity.Controls.ShiftKey || (carvableInHand && workItemStack == null))
             {
                 return TryPut(world, byPlayer, blockSel);
             }
@@ -204,6 +232,73 @@ namespace canjewelry.src.be
                 return TryTake(world, byPlayer, blockSel);
             }
 
+        }
+
+        // ---- cleaving a rough gem, before it is cut ----
+
+        // Cleaving is a recipe like any cut: its pattern is the rough block with a groove chiselled
+        // through it, and its output an icon item, cancleave-{preset}. Finishing it parts the gem.
+
+        private const string CleavePrefix = "cancleave-";
+
+        /// <summary>The preset of a cleave recipe (halves, thirds...), null for a cut.</summary>
+        private static string CleavePresetOf(GemCuttingRecipe recipe)
+        {
+            string path = recipe?.Output?.ResolvedItemstack?.Collectible?.Code?.Path;
+            return path != null && path.StartsWith(CleavePrefix) ? path.Substring(CleavePrefix.Length) : null;
+        }
+
+        /// <summary>
+        /// The rough pieces a finished cleave gives, or null when the gem stays whole (a piece too
+        /// light, or a subscriber said no). Mistakes cost weight, as in a cut.
+        /// </summary>
+        private List<ItemStack> CleavePieces(IPlayer byPlayer, ItemStack workItem, string preset, float mistakeMult)
+        {
+            var cfg = canjewelry.config.GemCarats;
+            if (!cfg.Split.Presets.TryGetValue(preset, out float[] ratios)) return null;
+
+            ITreeAttribute tree = workItem.Attributes;
+            float carats = CANGemAppraisal.GetCarats(tree) * mistakeMult;
+            string[] traits = CANGemAppraisal.GetTraits(tree);
+            string[] known = CANGemAppraisal.GetKnownTraits(tree);
+
+            var ev = new integration.SplitEvent
+            {
+                Player = byPlayer, Gem = workItem, Preset = preset,
+                LossFraction = CANGemSplitter.CleaveLoss(cfg, traits, known)
+            };
+            canjewelry.Instance?.FireSplit(ev);
+            if (!ev.Allowed) return null;
+
+            List<CANGemSplitter.CleavedPiece> pieces = CANGemSplitter.Cleave(cfg, carats, traits, known, ratios, ev.LossFraction, Config.rand);
+            if (pieces == null)
+            {
+                (byPlayer as IServerPlayer)?.SendIngameError("canjewelry-split",
+                    Lang.Get("canjewelry:split-too-small", CANGemAppraisalCB.FormatCarats(cfg.Split.MinPieceCarats)));
+                return null;
+            }
+
+            string gemType = tree.GetString(CANJWConstants.GEM_TYPE_IN_SOCKET);
+            int appraisal = CANGemAppraisal.GetAppraisal(tree);
+            float[] range = CANGemAppraisal.GetCaratsRange(tree);
+            var made = new List<ItemStack>();
+            foreach (var piece in pieces)
+            {
+                ItemStack stack = CANGemSplitter.RoughStackFor(Api.World, cfg, gemType, piece.Carats);
+                if (stack == null) return null;
+                CANGemAppraisal.SetWeight(stack.Attributes, piece.Carats, piece.Traits);
+                // A piece is a new stone: its own shape and clicks come with its first inspection.
+                // What was seen of the whole carries over, the range scaled to the piece.
+                if (appraisal >= CANGemAppraisal.Loupe)
+                {
+                    float ratio = carats > 0 ? piece.Carats / carats : 1f;
+                    float[] pieceRange = range == null ? null : CANGemAppraisal.ScaleRange(range, ratio, cfg.Step);
+                    CANGemAppraisal.SetKnowledge(stack.Attributes, CANGemAppraisal.Loupe, pieceRange, piece.Known);
+                }
+                made.Add(stack);
+            }
+            canjewelry.Instance?.FireXp(new integration.CANXpEvent { Player = byPlayer, Action = "split", Xp = 0f });
+            return made;
         }
 
         private bool RotateWorkItem(bool ccw)
@@ -229,7 +324,8 @@ namespace canjewelry.src.be
                 }
             }
 
-            rotation = (rotation + 90) % 360;
+            // recipeVoxels only turns clockwise, so a counterclockwise quarter is three of its turns.
+            rotation = (rotation + (ccw ? 270 : 90)) % 360;
 
             this.Voxels = rotVoxels;
             RegenMeshAndSelectionBoxes();
@@ -242,6 +338,9 @@ namespace canjewelry.src.be
         {
             if (workItemStack == null) return false;
 
+            // The server hands the gem back and syncs the table; the client giving it too only
+            // put a phantom stack in the inventory, or crashed on one it could not resolve.
+            if (world.Side == EnumAppSide.Client) return true;
             ditchWorkItemStack(byPlayer);
 
             return true;
@@ -331,6 +430,16 @@ namespace canjewelry.src.be
                 returnOnCancelStack = slot.TakeOut(1);
                 slot.MarkDirty();
 
+                // A gem put on unappraised gets its weight and traits here, unseen. Server only:
+                // the client gets the work item with the next sync. The gem returned on cancel
+                // carries the same truth, so taking it back off does not reroll it.
+                if (Api.Side == EnumAppSide.Server && newWorkItemStack == workItemStack
+                    && stack.Collectible is not CANItemGemCuttingWorkItem && !CANCarving.IsCarving(workItemStack))
+                {
+                    CANGemAppraisalCB.ApplyTable(byPlayer, workItemStack);
+                    CANGemAppraisal.CopyRoughKeys(workItemStack.Attributes, returnOnCancelStack.Attributes);
+                }
+
                 if (Api.Side == EnumAppSide.Server)
                 {
                     // Let the server decide the shape, then send the stuff to client, and then show the correct voxels
@@ -357,6 +466,7 @@ namespace canjewelry.src.be
             {
                 this.stoneType = byItemStack.Attributes.GetString("stone", "granite");
                 this.metalType = byItemStack.Attributes.GetString("metal", "copper");
+                this.matColor = byItemStack.Attributes.GetString(BlockGemCuttingTable.MatAttr, BlockGemCuttingTable.DefaultMat);
             }
             base.OnBlockPlaced(byItemStack);
             if (this.Api.Side == EnumAppSide.Client)
@@ -366,6 +476,20 @@ namespace canjewelry.src.be
         }
 
 
+        /// <summary>
+        /// Turns the table, after it was placed: OnBlockPlaced has already built the mesh by then.
+        /// Saved and sent on, so other players and the next load see it facing the same way.
+        /// </summary>
+        public void SetMeshAngle(float radians)
+        {
+            this.MeshAngle = radians;
+            if (this.Api is ICoreClientAPI clientApi)
+            {
+                this.currentMesh = this.getMesh(clientApi.Tesselator);
+            }
+            MarkDirty(true);
+        }
+
         internal void OnUseOver(IPlayer byPlayer, int selectionBoxIndex)
         {
             // box index 0 is the anvil itself
@@ -373,7 +497,7 @@ namespace canjewelry.src.be
 
             Cuboidf box = selectionBoxes[selectionBoxIndex];
 
-            Vec3i voxelPos = new Vec3i((int)(16 * box.X1), (int)(16 * box.Y1) - 2, (int)(16 * box.Z1));
+            Vec3i voxelPos = new Vec3i((int)(16 * box.X1), (int)Math.Round(16 * box.Y1) - TopVoxel, (int)(16 * box.Z1));
 
             OnUseOver(byPlayer, voxelPos, new BlockSelection() { Position = Pos, SelectionBoxIndex = selectionBoxIndex });
         }
@@ -650,146 +774,6 @@ namespace canjewelry.src.be
         }
 
 
-        internal string PrintDebugText()
-        {
-            GemCuttingRecipe recipe = SelectedRecipe;
-
-
-            //EnumHelveWorkableMode? mode = (workItemStack?.Collectible as IGemCuttingWorkable)?.GetHelveWorkableMode(workItemStack, this);
-
-            StringBuilder sb = new StringBuilder();
-            sb.AppendLine("Workitem: " + workItemStack);
-            sb.AppendLine("Recipe: " + recipe?.Name);
-            sb.AppendLine("Matches recipe: " + MatchesRecipe());
-            //sb.AppendLine("Helve Workable: " + mode);
-
-            return sb.ToString();
-        }
-
-        public virtual void OnHelveHammerHit()
-        {
-            if (workItemStack == null || !CanWorkCurrent) return;
-
-            GemCuttingRecipe recipe = SelectedRecipe;
-            if (recipe == null)
-            {
-                return;
-            }
-
-            //var mode = (workItemStack.Collectible as IGemCuttingWorkable).GetHelveWorkableMode(workItemStack, this);
-            //if (mode == EnumHelveWorkableMode.NotWorkable) return;
-
-            rotation = 0;
-            int ymax = recipe.QuantityLayers;
-            Vec3i usableMetalVoxel;
-            /*if (mode == EnumHelveWorkableMode.TestSufficientVoxelsWorkable)
-            {
-                usableMetalVoxel = findFreeMetalVoxel();
-
-                for (int x = 0; x < 16; x++)
-                {
-                    for (int z = 0; z < 16; z++)
-                    {
-                        for (int y = 0; y < 6; y++)
-                        {
-                            bool requireMetalHere = y >= ymax ? false : recipe.Voxels[x, y, z];
-
-                            EnumVoxelMaterial mat = (EnumVoxelMaterial)Voxels[x, y, z];
-
-                            if (mat == EnumVoxelMaterial.Slag)
-                            {
-                                Voxels[x, y, z] = (byte)EnumVoxelMaterial.Empty;
-                                onHelveHitSuccess(mat, null, x, y, z);
-                                return;
-                            }
-
-                            if (requireMetalHere && usableMetalVoxel != null && mat == EnumVoxelMaterial.Empty)
-                            {
-                                Voxels[x, y, z] = (byte)EnumVoxelMaterial.Metal;
-                                Voxels[usableMetalVoxel.X, usableMetalVoxel.Y, usableMetalVoxel.Z] = (byte)EnumVoxelMaterial.Empty;
-
-                                onHelveHitSuccess(mat, usableMetalVoxel, x, y, z);
-                                return;
-                            }
-                        }
-                    }
-                }
-
-                if (usableMetalVoxel != null)
-                {
-                    Voxels[usableMetalVoxel.X, usableMetalVoxel.Y, usableMetalVoxel.Z] = (byte)EnumVoxelMaterial.Empty;
-                    onHelveHitSuccess(EnumVoxelMaterial.Metal, null, usableMetalVoxel.X, usableMetalVoxel.Y, usableMetalVoxel.Z);
-                    return;
-                }
-            }*/
-            //else
-            {
-
-                for (int y = 13; y >= 0; y--)
-                {
-                    for (int z = 0; z < 16; z++)
-                    {
-                        for (int x = 0; x < 16; x++)
-                        {
-                            bool requireMetalHere = y >= ymax ? false : recipe.Voxels[x, y, z];
-
-                            EnumVoxelMaterial mat = (EnumVoxelMaterial)Voxels[x, y, z];
-
-                            if (requireMetalHere && mat == EnumVoxelMaterial.Metal) continue;
-                            if (!requireMetalHere && mat == EnumVoxelMaterial.Empty) continue;
-
-                            if (requireMetalHere && mat == EnumVoxelMaterial.Empty)
-                            {
-                                Voxels[x, y, z] = (byte)EnumVoxelMaterial.Metal;
-                            }
-                            else
-                            {
-                                Voxels[x, y, z] = (byte)EnumVoxelMaterial.Empty;
-                            }
-
-                            onHelveHitSuccess(mat == EnumVoxelMaterial.Empty ? EnumVoxelMaterial.Metal : mat, null, x, y, z);
-
-                            return;
-                        }
-                    }
-                }
-            }
-        }
-
-        void onHelveHitSuccess(EnumVoxelMaterial mat, Vec3i usableMetalVoxel, int x, int y, int z)
-        {
-            if (Api.World.Side == EnumAppSide.Client)
-            {
-                //spawnParticles(new Vec3i(x, y, z), mat == EnumVoxelMaterial.Empty ? EnumVoxelMaterial.Metal : mat, null);
-                if (usableMetalVoxel != null) spawnParticles(usableMetalVoxel, EnumVoxelMaterial.Metal, null);
-            }
-
-            RegenMeshAndSelectionBoxes();
-            CheckIfFinished(null);
-        }
-
-        private Vec3i findFreeMetalVoxel()
-        {
-            GemCuttingRecipe recipe = SelectedRecipe;
-
-            int ymax = recipe.QuantityLayers;
-
-            for (int y = 13; y >= 0; y--)
-            {
-                for (int z = 0; z < 14; z++)
-                {
-                    for (int x = 0; x < 16; x++)
-                    {
-                        bool requireMetalHere = y >= ymax ? false : recipe.Voxels[x, y, z];
-                        EnumVoxelMaterial mat = (EnumVoxelMaterial)Voxels[x, y, z];
-
-                        if (!requireMetalHere && mat == EnumVoxelMaterial.Metal) return new Vec3i(x, y, z);
-                    }
-                }
-            }
-
-            return null;
-        }       
         public virtual void CheckIfFinished(IPlayer byPlayer)
         {
             if (SelectedRecipe == null) return;
@@ -805,35 +789,197 @@ namespace canjewelry.src.be
         /// last chisel strike used to carry two copies of this that had drifted apart.
         /// </summary>
         /// <param name="mistakes">Voxels off the recipe; each one lowers the buff values.</param>
-        protected void FinishCut(IPlayer byPlayer, int mistakes)
+        /// <param name="roughCarve">A carving finished with the hammer before its pattern was done.</param>
+        protected void FinishCut(IPlayer byPlayer, int mistakes, bool roughCarve = false)
         {
             Voxels = new byte[16, 14, 16];
             ItemStack outstack = SelectedRecipe.Output.ResolvedItemstack.Clone();
-            EncrustableCB.ApplyCuttingBuff(outstack);
-            if (mistakes > 0)
+            bool carving = CANCarving.IsCarving(workItemStack);
+            // A work item from before carats gets its truth only now.
+            if (!carving) CANGemAppraisalCB.ApplyTable(byPlayer, workItemStack);
+            float roughCarats = CANGemAppraisal.GetCarats(workItemStack.Attributes);
+            float mistakeMult = mistakes > 0
+                ? Math.Max(0, 1 - (float)(canjewelry.config.minFineForMistake + Config.rand.NextDouble() * (canjewelry.config.maxFineForMistake - canjewelry.config.minFineForMistake)) * mistakes)
+                : 1f;
+            var handOut = new List<ItemStack>();
+            string cleave = CleavePresetOf(SelectedRecipe);
+            if (carving)
             {
-                float mistakeValueMult = Math.Max(0, 1 - (float)(canjewelry.config.minFineForMistake + Config.rand.NextDouble() * (canjewelry.config.maxFineForMistake - canjewelry.config.minFineForMistake)) * mistakes);
-                EncrustableCB.ReduceBuffValueBecauseOfMistakes(outstack, mistakeValueMult);
+                float accuracy = roughCarve ? canjewelry.config.Carving.RoughCarveMult : mistakeMult;
+                CANCarving.FinishPiece(outstack, workItemStack, accuracy, canjewelry.config.GemCarats.Step);
+                handOut.Add(outstack);
             }
-            EncrustableCB.FireCutCompletionEvents(byPlayer, workItemStack, outstack);
+            else if (cleave != null)
+            {
+                // A cleave gives rough pieces; if it cannot part the gem, the gem comes back whole.
+                handOut = CleavePieces(byPlayer, workItemStack, cleave, mistakeMult)
+                    ?? new List<ItemStack> { returnOnCancelStack ?? CANGemCuttableCB.RoughGemOfWorkItem(Api.World, workItemStack) };
+            }
+            else
+            {
+                // By carats a mistake costs weight, and the weight decides the buff; by tiers it costs buff.
+                bool byCarats = canjewelry.config.GemCarats.ScalesByCarats;
+                outstack = SetCutWeight(byPlayer, outstack, workItemStack, byCarats ? mistakeMult : 1f, out float cutCarats);
+                EncrustableCB.ApplyCuttingBuff(outstack);
+                if (!byCarats && mistakes > 0)
+                {
+                    EncrustableCB.ReduceBuffValueBecauseOfMistakes(outstack, mistakeMult);
+                }
+                EncrustableCB.FireCutCompletionEvents(byPlayer, workItemStack, outstack, roughCarats, cutCarats);
+                handOut.Add(outstack);
+            }
             workItemStack = null;
             returnOnCancelStack = null;
 
             SelectedRecipeId = -1;
 
-            if (byPlayer?.InventoryManager.TryGiveItemstack(outstack) == true)
+            foreach (ItemStack stack in handOut)
             {
-                Api.World.PlaySoundFor(new AssetLocation("game:sounds/player/collect"), byPlayer, false, 24);
-            }
-            else
-            {
-                Api.World.SpawnItemEntity(outstack, Pos.ToVec3d().Add(0.5, 0.626, 0.5));
+                if (byPlayer?.InventoryManager.TryGiveItemstack(stack) == true)
+                {
+                    Api.World.PlaySoundFor(new AssetLocation("game:sounds/player/collect"), byPlayer, false, 24);
+                }
+                else
+                {
+                    Api.World.SpawnItemEntity(stack, Pos.ToVec3d().Add(0.5, 0.626, 0.5));
+                }
             }
 
             RegenMeshAndSelectionBoxes();
             MarkDirty(true);
             Api.World.BlockAccessor.MarkBlockDirty(Pos);
             rotation = 0;
+        }
+
+        /// <summary>
+        /// While a gem is being worked: how many voxels the pattern needs are already chiselled off
+        /// and what that costs, and - for a gem the loupe has seen - the weight the cut is heading
+        /// for. Only from what the player knows: the range shown, the flaws found.
+        /// </summary>
+        private void AppendCutForecast(StringBuilder dsc)
+        {
+            GemCuttingRecipe recipe = SelectedRecipe;
+            var cfg = canjewelry.config?.GemCarats;
+            if (workItemStack == null || recipe == null || cfg == null) return;
+
+            bool[,,] needed = recipeVoxels;
+            int ymax = Math.Min(14, recipe.QuantityLayers);
+            int mistakes = 0;
+            for (int x = 0; x < 16; x++)
+                for (int y = 0; y < ymax; y++)
+                    for (int z = 0; z < 16; z++)
+                        if (needed[x, y, z] && Voxels[x, y, z] == (byte)EnumVoxelMaterial.Empty) mistakes++;
+
+            float fine = (canjewelry.config.minFineForMistake + canjewelry.config.maxFineForMistake) / 2;
+            float kept = Math.Max(0f, 1f - fine * mistakes);
+            if (mistakes > 0)
+            {
+                dsc.AppendLine(Lang.Get("canjewelry:cut-forecast-mistakes", mistakes, (int)Math.Round((1 - kept) * 100)));
+            }
+
+            // A carved piece has no carat budget of its own any more: nothing to forecast.
+            if (CANCarving.IsCarving(workItemStack)) return;
+
+            AppendRecipeForecast(dsc, recipe, workItemStack.Attributes, workItemStack.Attributes.GetString(CANJWConstants.GEM_TYPE_IN_SOCKET), kept);
+        }
+
+        /// <summary>
+        /// Weight, known flaws and buffs a cut recipe gives this gem, from what the loupe showed.
+        /// Nothing for a cleave or a gem not appraised yet.
+        /// </summary>
+        private static void AppendRecipeForecast(StringBuilder dsc, GemCuttingRecipe recipe, ITreeAttribute work, string gemType, float kept)
+        {
+            var cfg = canjewelry.config?.GemCarats;
+            float[] shown = CANGemAppraisal.GetAppraisal(work) >= CANGemAppraisal.Loupe ? CANGemAppraisal.GetCaratsRange(work) : null;
+            if (cfg == null || shown == null || CleavePresetOf(recipe) != null)
+            {
+                return;
+            }
+
+            string cuttingType = recipe.Output.ResolvedItemstack?.Attributes.GetTreeAttribute(CANJWConstants.CUT_GEM_TREE)?.GetString(CANJWConstants.CUTTING_TYPE);
+            float[] cut = CANGemForecast.CutWeight(cfg, shown, cuttingType, gemType, work, kept);
+            dsc.AppendLine(Lang.Get("canjewelry:cut-forecast-weight", CANGemAppraisalCB.FormatCaratsRange(cut[0], cut[1])));
+
+            float flawLoss = CANGemForecast.KnownFlawLoss(cfg, work);
+            if (flawLoss > 0.001f)
+            {
+                dsc.AppendLine(Lang.Get("canjewelry:cut-forecast-flaws", (int)Math.Round(flawLoss * 100)));
+            }
+
+            // The main stats this cut can give before polishing.
+            float[] grinding = canjewelry.config.CuttingAttributesDict.TryGetValue(cuttingType ?? "", out var cutting)
+                ? cutting?.GrindingBuffIncreaseMultipliers : null;
+            if (canjewelry.config.TurnOffBuffs || grinding == null || grinding.Length == 0 || gemType == null
+                || !canjewelry.config.PossibleGemBuffs.TryGetValue(gemType, out var possibleBuffs))
+            {
+                return;
+            }
+            float mult = grinding[0] * CANGemForecast.KnownBuffMult(cfg, work, gemType);
+            foreach (string buffName in possibleBuffs)
+            {
+                canjewelry.config.BuffAttributesDict.TryGetValue(buffName, out var attrs);
+                float[] buff = CANGemForecast.MainBuff(cfg, attrs, cut, mult);
+                if (buff != null) dsc.Append(CANBuffText.Name(buffName)).Append(' ').AppendLine(CANBuffText.Range(buffName, buff));
+            }
+        }
+
+        /// <summary>
+        /// Writes the cut gem's weight and traits into its tree. By carats the weight picks the
+        /// gem's size, which may swap the item for another size; by tiers, or with KeepRecipeBucket,
+        /// the recipe's size stays and the weight is moved into its range. Returns the gem to hand out.
+        /// </summary>
+        private ItemStack SetCutWeight(IPlayer byPlayer, ItemStack outstack, ItemStack workItem, float mistakeMult, out float carats)
+        {
+            var cfg = canjewelry.config.GemCarats;
+            ITreeAttribute cutGemTree = outstack.Attributes.GetTreeAttribute(CANJWConstants.CUT_GEM_TREE);
+            if (cutGemTree == null)
+            {
+                cutGemTree = new TreeAttribute();
+                outstack.Attributes[CANJWConstants.CUT_GEM_TREE] = cutGemTree;
+            }
+
+            string gemType = CANGemSize.GemTypeOf(outstack.Collectible);
+            string[] traits = CANGemAppraisal.GetTraits(workItem.Attributes);
+            string cuttingType = cutGemTree.GetString(CANJWConstants.CUTTING_TYPE);
+            float rough = CANGemAppraisal.GetCarats(workItem.Attributes);
+
+            // The share the cut keeps, open to a subscriber; the traits apply on top of it.
+            var ev = new integration.CutYieldEvent
+            {
+                Player = byPlayer, WorkItem = workItem, CuttingType = cuttingType, RoughCarats = rough,
+                Yield = CANGemAppraisal.CutYield(cfg, cuttingType, gemType)
+            };
+            canjewelry.Instance?.FireCutYield(ev);
+            carats = Math.Max(cfg.Step, CANGemAppraisal.RoundCarats(
+                rough * Math.Clamp(ev.Yield, 0f, 1f) * CANGemAppraisal.TraitYieldMult(cfg, traits), cfg.Step));
+            int size = outstack.Collectible.Attributes?[CANJWConstants.GEM_TIER].AsInt(1) ?? 1;
+
+            if (cfg.ScalesByCarats && !cfg.KeepRecipeBucket)
+            {
+                carats = Math.Max(cfg.Step, CANGemAppraisal.RoundCarats(carats * mistakeMult, cfg.Step));
+                carats = Math.Min(carats, cfg.MaxCutCarats);
+                int bucket = CANGemAppraisal.BucketForCarats(cfg, carats);
+                Item resized = bucket == size ? null : Api.World.GetItem(CANGemSize.CutGemCode(CANGemSize.CutQualityClamped(bucket), gemType));
+                if (resized != null)
+                {
+                    var swapped = new ItemStack(resized);
+                    swapped.Attributes = outstack.Attributes.Clone();
+                    outstack = swapped;
+                    cutGemTree = outstack.Attributes.GetTreeAttribute(CANJWConstants.CUT_GEM_TREE);
+                }
+            }
+            else
+            {
+                // The largest size has no upper bound, so the cap keeps it within a socket.
+                carats = Math.Min(CANGemAppraisal.ClampToBucket(cfg, CANGemAppraisal.RoundCarats(carats * mistakeMult, cfg.Step), size),
+                    Math.Max(cfg.MaxCutCarats, cfg.Step));
+            }
+
+            CANGemAppraisal.SetWeight(cutGemTree, carats, traits);
+            // A gem never inspected gets its pieces rolled now; where they lie no longer matters.
+            string[] pieces = CANGemDefects.Ensure(workItem.Attributes, cfg, Config.rand).Select(d => d.Trait).ToArray();
+            cutGemTree[CANJWConstants.FLAW_PIECES] = new StringArrayAttribute(pieces);
+            return outstack;
         }
 
         public void ditchWorkItemStack(IPlayer byPlayer = null)
@@ -1042,221 +1188,6 @@ namespace canjewelry.src.be
                 && recipe[x, y, z];
         }
 
-        public virtual void OnUpset(Vec3i voxelPos, BlockFacing towardsFace)
-        {
-            // Can only move metal
-            if (Voxels[voxelPos.X, voxelPos.Y, voxelPos.Z] != (byte)EnumVoxelMaterial.Metal) return;
-            // Can't move if metal is above
-            if (voxelPos.Y < 5 && Voxels[voxelPos.X, voxelPos.Y + 1, voxelPos.Z] != (byte)EnumVoxelMaterial.Empty) return;
-
-            Vec3i npos = voxelPos.Clone().Add(towardsFace);
-            Vec3i opFaceDir = towardsFace.Opposite.Normali;
-
-            if (npos.X < 0 || npos.X >= 16 || npos.Y < 0 || npos.Y >= 6 || npos.Z < 0 || npos.Z >= 16) return;
-
-            if (voxelPos.Y > 0)
-            {
-                if (Voxels[npos.X, npos.Y, npos.Z] == (byte)EnumVoxelMaterial.Empty && Voxels[npos.X, npos.Y - 1, npos.Z] != (byte)EnumVoxelMaterial.Empty)
-                {
-                    if (npos.X < 0 || npos.X >= 16 || npos.Y < 0 || npos.Y >= 6 || npos.Z < 0 || npos.Z >= 16) return;
-
-                    Voxels[npos.X, npos.Y, npos.Z] = (byte)EnumVoxelMaterial.Metal;
-                    Voxels[voxelPos.X, voxelPos.Y, voxelPos.Z] = 0;
-                    return;
-                }
-                else
-                {
-                    npos.Y++;
-
-                    if (voxelPos.X + opFaceDir.X < 0 || voxelPos.X + opFaceDir.X >= 16 || voxelPos.Z + opFaceDir.Z < 0 || voxelPos.Z + opFaceDir.Z >= 16) return;
-
-                    if (npos.Y < 6 && Voxels[npos.X, npos.Y, npos.Z] == (byte)EnumVoxelMaterial.Empty && Voxels[npos.X, npos.Y - 1, npos.Z] != (byte)EnumVoxelMaterial.Empty && Voxels[voxelPos.X + opFaceDir.X, voxelPos.Y, voxelPos.Z + opFaceDir.Z] == (byte)EnumVoxelMaterial.Empty)
-                    {
-                        Voxels[npos.X, npos.Y, npos.Z] = (byte)EnumVoxelMaterial.Metal;
-                        Voxels[voxelPos.X, voxelPos.Y, voxelPos.Z] = (byte)EnumVoxelMaterial.Empty;
-                        return;
-                    }
-
-                    if (!moveVoxelDownwards(voxelPos.Clone(), towardsFace, 1))
-                    {
-                        moveVoxelDownwards(voxelPos.Clone(), towardsFace, 2);
-                    }
-                }
-                return;
-            }
-
-
-            npos.Y++;
-
-            if (npos.X < 0 || npos.X >= 16 || npos.Y < 0 || npos.Y >= 6 || npos.Z < 0 || npos.Z >= 16) return;
-            if (voxelPos.X + opFaceDir.X < 0 || voxelPos.X + opFaceDir.X >= 16 || voxelPos.Z + opFaceDir.Z < 0 || voxelPos.Z + opFaceDir.Z >= 16) return;
-
-            if (npos.Y < 6 && Voxels[npos.X, npos.Y, npos.Z] == (byte)EnumVoxelMaterial.Empty && Voxels[npos.X, npos.Y - 1, npos.Z] != (byte)EnumVoxelMaterial.Empty && Voxels[voxelPos.X + opFaceDir.X, voxelPos.Y, voxelPos.Z + opFaceDir.Z] == (byte)EnumVoxelMaterial.Empty)
-            {
-                Voxels[npos.X, npos.Y, npos.Z] = (byte)EnumVoxelMaterial.Metal;
-                Voxels[voxelPos.X, voxelPos.Y, voxelPos.Z] = (byte)EnumVoxelMaterial.Empty;
-                return;
-            }
-
-        }
-
-        private Vec3i getClosestBfs(Vec3i voxelPos, BlockFacing towardsFace, int maxDist)
-        {
-            Queue<Vec3i> nodesToVisit = new Queue<Vec3i>();
-            HashSet<Vec3i> nodesVisited = new HashSet<Vec3i>();
-
-            nodesToVisit.Enqueue(voxelPos);
-
-            while (nodesToVisit.Count > 0)
-            {
-                Vec3i node = nodesToVisit.Dequeue();
-
-                for (int i = 0; i < BlockFacing.HORIZONTALS.Length; i++)
-                {
-                    BlockFacing face = BlockFacing.HORIZONTALS[i];
-                    Vec3i nnode = node.Clone().Add(face);
-
-                    if (nnode.X < 0 || nnode.X >= 16 || nnode.Y < 0 || nnode.Y >= 6 || nnode.Z < 0 || nnode.Z >= 16) continue;
-                    if (nodesVisited.Contains(nnode)) continue;
-                    nodesVisited.Add(nnode);
-
-                    double x = nnode.X - voxelPos.X;
-                    double z = nnode.Z - voxelPos.Z;
-                    double len = GameMath.Sqrt(x * x + z * z);
-
-                    if (len > maxDist) continue;
-
-                    x /= len;
-                    z /= len;
-
-                    if (towardsFace == null || Math.Abs((float)Math.Acos(towardsFace.Normalf.X * x + towardsFace.Normalf.Z * z)) < 25 * GameMath.DEG2RAD)
-                    {
-                        if (Voxels[nnode.X, nnode.Y, nnode.Z] == (byte)EnumVoxelMaterial.Empty)
-                        {
-                            return nnode;
-                        }
-                    }
-
-                    if (Voxels[nnode.X, nnode.Y, nnode.Z] == (byte)EnumVoxelMaterial.Metal)
-                    {
-                        nodesToVisit.Enqueue(nnode);
-                    }
-                }
-            }
-
-            return null;
-        }
-
-        public virtual void OnHit(Vec3i voxelPos)
-        {
-            if (Voxels[voxelPos.X, voxelPos.Y, voxelPos.Z] != (byte)EnumVoxelMaterial.Metal) return;
-
-            if (voxelPos.Y > 0)
-            {
-                int voxelsMoved = 0;
-
-                for (int dx = -1; dx <= 1; dx++)
-                {
-                    for (int dz = -1; dz <= 1; dz++)
-                    {
-                        if (dx == 0 && dz == 0) continue;
-                        if (voxelPos.X + dx < 0 || voxelPos.X + dx >= 16 || voxelPos.Z + dz < 0 || voxelPos.Z + dz >= 16) continue;
-
-                        if (Voxels[voxelPos.X + dx, voxelPos.Y, voxelPos.Z + dz] == (byte)EnumVoxelMaterial.Metal)
-                        {
-                            voxelsMoved += moveVoxelDownwards(voxelPos.Clone().Add(dx, 0, dz), null, 1) ? 1 : 0;
-                        }
-                    }
-                }
-
-                if (Voxels[voxelPos.X, voxelPos.Y, voxelPos.Z] == (byte)EnumVoxelMaterial.Metal)
-                {
-                    voxelsMoved += moveVoxelDownwards(voxelPos.Clone(), null, 1) ? 1 : 0;
-                }
-
-
-                if (voxelsMoved == 0)
-                {
-                    Vec3i emptySpot = null;
-
-                    for (int dx = -1; dx <= 1; dx++)
-                    {
-                        for (int dz = -1; dz <= 1; dz++)
-                        {
-                            if (dx == 0 && dz == 0) continue;
-                            if (voxelPos.X + 2 * dx < 0 || voxelPos.X + 2 * dx >= 16 || voxelPos.Z + 2 * dz < 0 || voxelPos.Z + 2 * dz >= 16) continue;
-
-                            bool spotEmpty = Voxels[voxelPos.X + 2 * dx, voxelPos.Y, voxelPos.Z + 2 * dz] == (byte)EnumVoxelMaterial.Empty;
-
-                            if (Voxels[voxelPos.X + dx, voxelPos.Y, voxelPos.Z + dz] == (byte)EnumVoxelMaterial.Metal && spotEmpty)
-                            {
-                                Voxels[voxelPos.X + dx, voxelPos.Y, voxelPos.Z + dz] = (byte)EnumVoxelMaterial.Empty;
-
-                                if (Voxels[voxelPos.X + 2 * dx, voxelPos.Y - 1, voxelPos.Z + 2 * dz] == (byte)EnumVoxelMaterial.Empty)
-                                {
-                                    Voxels[voxelPos.X + 2 * dx, voxelPos.Y - 1, voxelPos.Z + 2 * dz] = (byte)EnumVoxelMaterial.Metal;
-                                }
-                                else
-                                {
-                                    Voxels[voxelPos.X + 2 * dx, voxelPos.Y, voxelPos.Z + 2 * dz] = (byte)EnumVoxelMaterial.Metal;
-                                }
-
-                            }
-                            else
-                            {
-                                if (spotEmpty) emptySpot = voxelPos.Clone().Add(dx, 0, dz);
-                            }
-                        }
-                    }
-
-                    if (emptySpot != null && Voxels[voxelPos.X, voxelPos.Y, voxelPos.Z] == (byte)EnumVoxelMaterial.Metal)
-                    {
-                        Voxels[voxelPos.X, voxelPos.Y, voxelPos.Z] = (byte)EnumVoxelMaterial.Empty;
-
-                        if (Voxels[emptySpot.X, emptySpot.Y - 1, emptySpot.Z] == (byte)EnumVoxelMaterial.Empty)
-                        {
-                            Voxels[emptySpot.X, emptySpot.Y - 1, emptySpot.Z] = (byte)EnumVoxelMaterial.Metal;
-                        }
-                        else
-                        {
-                            Voxels[emptySpot.X, emptySpot.Y, emptySpot.Z] = (byte)EnumVoxelMaterial.Metal;
-                        }
-
-
-                    }
-                }
-            }
-        }
-
-
-        bool moveVoxelDownwards(Vec3i voxelPos, BlockFacing towardsFace, int maxDist)
-        {
-            int origy = voxelPos.Y;
-
-            while (voxelPos.Y > 0)
-            {
-                voxelPos.Y--;
-
-                Vec3i spos = getClosestBfs(voxelPos, towardsFace, maxDist);
-                if (spos == null) continue;
-
-                Voxels[voxelPos.X, origy, voxelPos.Z] = (byte)EnumVoxelMaterial.Empty;
-
-                for (int y = 0; y <= spos.Y; y++)
-                {
-                    if (Voxels[spos.X, y, spos.Z] == (byte)EnumVoxelMaterial.Empty)
-                    {
-                        Voxels[spos.X, y, spos.Z] = (byte)EnumVoxelMaterial.Metal;
-                        return true;
-                    }
-                }
-
-                return true;
-            }
-
-            return false;
-        }
-
         void RegenMeshAndSelectionBoxes()
         {
             if (workitemRenderer != null)
@@ -1275,7 +1206,7 @@ namespace canjewelry.src.be
                     {
                         if (Voxels[x, y, z] != (byte)EnumVoxelMaterial.Empty)
                         {
-                            float py = y + 2;
+                            float py = y + TopVoxel;
                             boxes.Add(new Cuboidf(x / 16f, py / 16f, z / 16f, x / 16f + 1 / 16f, py / 16f + 1 / 16f, z / 16f + 1 / 16f));
                         }
                     }
@@ -1314,8 +1245,12 @@ namespace canjewelry.src.be
             returnOnCancelStack = tree.GetItemstack("returnOnCancelStack");
             string oldStone = this.stoneType;
             string oldMetal = this.metalType;
+            string oldMat = this.matColor;
+            float oldAngle = this.MeshAngle;
             this.stoneType = tree.GetString("stoneType", "granite");
             this.metalType = tree.GetString("metalType", "copper");
+            this.matColor = tree.GetString("matColor", BlockGemCuttingTable.DefaultMat);
+            this.MeshAngle = tree.GetFloat("meshAngle", this.MeshAngle);
 
             if (Api != null)
             {
@@ -1328,7 +1263,8 @@ namespace canjewelry.src.be
             // A client BE can be initialized before its data arrives (placed by another player,
             // landed after falling), and Initialize then built the granite/copper default mesh.
             if (Api is ICoreClientAPI clientApi
-                && (currentMesh == null || oldStone != this.stoneType || oldMetal != this.metalType))
+                && (currentMesh == null || oldStone != this.stoneType || oldMetal != this.metalType
+                    || oldMat != this.matColor || oldAngle != this.MeshAngle))
             {
                 this.currentMesh = this.getMesh(clientApi.Tesselator);
                 clientApi.World.BlockAccessor.MarkBlockDirty(Pos);
@@ -1345,6 +1281,8 @@ namespace canjewelry.src.be
             tree.SetItemstack("returnOnCancelStack", returnOnCancelStack);
             tree.SetString("stoneType", this.stoneType);
             tree.SetString("metalType", this.metalType);
+            tree.SetString("matColor", this.matColor);
+            tree.SetFloat("meshAngle", this.MeshAngle);
         }
 
 
@@ -1464,18 +1402,27 @@ namespace canjewelry.src.be
         {
             List<GemCuttingRecipe> recipes = ingredient.Collectible.GetBehavior<CANGemCuttableCB>().GetMatchingRecipes(ingredient);
 
+            // A cleave's icon is drawn in the colour of the gem being cleaved.
+            string gemType = CANGemSize.RoughGemTypeOf(ingredient);
             List<ItemStack> stacks = recipes
-                .Select(r => r.Output.ResolvedItemstack)
+                .Select(r =>
+                {
+                    ItemStack icon = r.Output.ResolvedItemstack;
+                    if (icon?.Collectible is not CANCleaveIcon || gemType == null) return icon;
+                    icon = icon.Clone();
+                    icon.Attributes.SetString(CANCleaveIcon.GemTypeKey, gemType);
+                    return icon;
+                })
                 .ToList()
             ;
 
-            IClientWorldAccessor clientWorld = (IClientWorldAccessor)Api.World;
             ICoreClientAPI capi = Api as ICoreClientAPI;
+            string[] descriptions = recipes.Select(r => RecipeDescription(r, ingredient, gemType)).ToArray();
 
             dlg?.Dispose();
-            dlg = new GuiDialogBlockEntityRecipeSelector(
-                Lang.Get("Select smithing recipe"),
+            dlg = new gui.GuiDialogGemRecipeSelector(
                 stacks.ToArray(),
+                descriptions,
                 (selectedIndex) => {
                     SelectedRecipeId = recipes[selectedIndex].RecipeId;
                     capi.Network.SendBlockEntityPacket(Pos, (int)EnumAnvilPacket.SelectRecipe, SerializerUtil.Serialize(recipes[selectedIndex].RecipeId));
@@ -1489,8 +1436,25 @@ namespace canjewelry.src.be
 
             dlg.TryOpen();
         }
+
+        // What the selector shows on hover: the forecast for this gem, or a hint to appraise it first.
+        private static string RecipeDescription(GemCuttingRecipe recipe, ItemStack ingredient, string gemType)
+        {
+            if (CleavePresetOf(recipe) != null)
+            {
+                return Lang.Get("canjewelry:recipe-cleave-desc", (int)Math.Round((canjewelry.config.GemCarats?.Split?.Loss ?? 0f) * 100));
+            }
+            if (CANCarving.IsCarvable(ingredient.Collectible))
+            {
+                return Lang.Get("canjewelry:carve-recipe-desc");
+            }
+            var sb = new StringBuilder();
+            AppendRecipeForecast(sb, recipe, ingredient.Attributes, gemType, 1f);
+            return sb.Length > 0 ? sb.ToString().TrimEnd() : Lang.Get("canjewelry:cut-forecast-need-loupe");
+        }
         public override void GetBlockInfo(IPlayer forPlayer, StringBuilder dsc)
         {
+            AppendCutForecast(dsc);
             /*dsc.AppendLine(Lang.Get("Tier {0} anvil", OwnMetalTier));
 
             if (workItemStack == null || SelectedRecipe == null)
@@ -1561,6 +1525,8 @@ namespace canjewelry.src.be
         {
             MeshAngle = tree.GetFloat("meshAngle");
             MeshAngle -= degreeRotation * GameMath.DEG2RAD;
+            // Kept in [0, 2pi): the mesh cache is keyed by whole degrees, and -90 and 270 are one turn.
+            MeshAngle = GameMath.Mod(MeshAngle, 2 * GameMath.PI);
             tree.SetFloat("meshAngle", MeshAngle);
         }
     }

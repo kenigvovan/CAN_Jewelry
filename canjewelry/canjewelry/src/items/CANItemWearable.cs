@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using System.Threading;
 using canjewelry.src.api;
+using canjewelry.src.render;
 using Newtonsoft.Json.Linq;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
@@ -16,14 +18,40 @@ namespace canjewelry.src.items
 {
     public abstract class CANItemWearable : Item, IContainedMeshSource, ITexPositionSource, IWearableShapeSupplier, IAttachableToEntity
     {
-        protected Shape nowTesselatingShape;
         public static AssetLocation NotVisTexture;
 
-        protected ITextureAtlasAPI curAtlas;
+        /// <summary>
+        /// What one mesh build needs: atlas, stack textures, tarnish, shape. Kept per thread because
+        /// the item is one object for the world while meshes are built on the main and the chunk
+        /// tesselation thread at once; subclasses still set it through the members below and pass
+        /// the item itself as the texture source.
+        /// </summary>
+        private sealed class BuildState
+        {
+            public ITextureAtlasAPI Atlas;
+            public Shape TesselatingShape;
+            public utils.TarnishTint Tarnish;
+            public readonly Dictionary<string, AssetLocation> Textures = new Dictionary<string, AssetLocation>();
+        }
+
+        private readonly ThreadLocal<BuildState> buildState = new ThreadLocal<BuildState>(() => new BuildState());
+
+        protected Shape nowTesselatingShape
+        {
+            get => buildState.Value.TesselatingShape;
+            set => buildState.Value.TesselatingShape = value;
+        }
+
+        protected ITextureAtlasAPI curAtlas
+        {
+            get => buildState.Value.Atlas;
+            set => buildState.Value.Atlas = value;
+        }
+
         protected ICoreClientAPI capi;
         protected float offY;
         protected float curOffY;
-        protected readonly Dictionary<string, AssetLocation> tmpTextures = new Dictionary<string, AssetLocation>();
+        protected Dictionary<string, AssetLocation> tmpTextures => buildState.Value.Textures;
 
         public StatModifiers StatModifers;
         public EnumCharacterDressType DressType { get; protected set; }
@@ -81,8 +109,24 @@ namespace canjewelry.src.items
                    + " (" + Lang.Get("game:material-" + mat) + ")";
         }
 
-        protected Dictionary<int, MultiTextureMeshRef> meshrefs
-            => ObjectCacheUtil.GetOrCreate(api, MeshrefsCacheName, () => new Dictionary<int, MultiTextureMeshRef>());
+        // Keyed by the look (GetMeshCacheKey + tarnish + socketed gems), not by an id kept on the
+        // stack: setting a gem into the same stack must change its mesh. Bounded, since tarnish
+        // and gems make the key space open-ended.
+        private const int MeshrefsCapacity = 64;
+
+        protected MeshRefLru meshrefs
+            => ObjectCacheUtil.GetOrCreate(api, MeshrefsCacheName, () => new MeshRefLru(MeshrefsCapacity));
+
+        public override void OnUnloaded(ICoreAPI api)
+        {
+            if (api.Side == EnumAppSide.Client
+                && api.ObjectCache.TryGetValue(MeshrefsCacheName, out object cached) && cached is MeshRefLru lru)
+            {
+                lru.DisposeAll();
+                ObjectCacheUtil.Delete(api, MeshrefsCacheName);
+            }
+            base.OnUnloaded(api);
+        }
 
         public override void OnLoaded(ICoreAPI api)
         {
@@ -150,6 +194,48 @@ namespace canjewelry.src.items
             return new List<ItemStack> { stacks[0] };
         }
 
+        // The handbook page is the first creative stack and lists only recipes whose output
+        // satisfies it, so with every metal on one page only the first metal's recipe showed.
+        // The materials a recipe fills in - the attributes the creative stacks carry - are left
+        // out of the comparison. No recipe asks for jewelry of a given material as an ingredient.
+        private HashSet<string> materialAttrs;
+
+        private HashSet<string> MaterialAttrs
+        {
+            get
+            {
+                if (materialAttrs != null) return materialAttrs;
+                var attrs = new HashSet<string>();
+                if (CreativeInventoryStacks == null) return attrs;
+                foreach (var tab in CreativeInventoryStacks)
+                {
+                    foreach (var jstack in tab.Stacks ?? Array.Empty<JsonItemStack>())
+                    {
+                        if (jstack?.Attributes?.Token is JObject obj)
+                        {
+                            foreach (var prop in obj.Properties()) attrs.Add(prop.Name);
+                        }
+                    }
+                }
+                return materialAttrs = attrs;
+            }
+        }
+
+        public override bool Satisfies(ItemStack thisStack, ItemStack otherStack)
+        {
+            if (thisStack?.Collectible != this || otherStack?.Collectible != this || MaterialAttrs.Count == 0)
+            {
+                return base.Satisfies(thisStack, otherStack);
+            }
+            ItemStack a = thisStack.Clone(), b = otherStack.Clone();
+            foreach (string attr in MaterialAttrs)
+            {
+                a.Attributes.RemoveAttribute(attr);
+                b.Attributes.RemoveAttribute(attr);
+            }
+            return base.Satisfies(a, b);
+        }
+
         /// <summary>Page code shared by every stack of this item, whatever its attributes.</summary>
         public string HandbookPageCode => "item-" + Code.ToShortString();
 
@@ -167,24 +253,43 @@ namespace canjewelry.src.items
             return jstack;
         }
 
+        // Tint of the stack being tesselated, set by PrepareTextures; null when it looks clean.
+        protected utils.TarnishTint nowTarnishOverlay
+        {
+            get => buildState.Value.Tarnish;
+            set => buildState.Value.Tarnish = value;
+        }
+
+        /// <summary>
+        /// Fills tmpTextures for the stack and notes its tarnish tint. Everything that tesselates
+        /// with this item as its texture source goes through here, on the thread that tesselates.
+        /// </summary>
+        protected void PrepareTextures(ItemStack itemstack)
+        {
+            BuildState state = buildState.Value;
+            state.Textures.Clear();
+            FillTextureDict(state.Textures, itemstack);
+            state.Tarnish = utils.CANTarnish.Overlay(canjewelry.config?.Tarnish, itemstack);
+        }
+
         protected TextureAtlasPosition getOrCreateTexPos(AssetLocation texturePath)
         {
             ICoreClientAPI clientApi = api as ICoreClientAPI;
-            curAtlas.GetOrInsertTexture(texturePath, out _, out var texPos, delegate
+            BuildState state = buildState.Value;
+            if (state.Tarnish != null && utils.CANTarnish.IsMetalTexture(texturePath))
             {
-                IAsset asset = clientApi.Assets.TryGet(texturePath.Clone().WithPathPrefixOnce("textures/").WithPathAppendixOnce(".png"));
-                if (asset != null) return asset.ToBitmap(clientApi);
-                clientApi.World.Logger.Warning("Item {0} defined texture {1}, not no such texture found.", Code, texturePath);
-                return null;
-            }, 0.1f);
-            return texPos;
+                state.Atlas.GetOrInsertTexture(utils.CANTarnish.Tinted(clientApi, texturePath, state.Tarnish), out _, out var tintedPos, 0.1f);
+                if (tintedPos != null) return tintedPos;
+            }
+            return CANTexSource.GetOrInsert(clientApi, state.Atlas, texturePath, "item " + Code, 0.1f);
         }
 
         public virtual TextureAtlasPosition this[string textureCode]
         {
             get
             {
-                if (this.tmpTextures.TryGetValue(textureCode, out var res))
+                BuildState state = buildState.Value;
+                if (state.Textures.TryGetValue(textureCode, out var res))
                     return this.getOrCreateTexPos(res);
 
                 AssetLocation value = null;
@@ -198,7 +303,7 @@ namespace canjewelry.src.items
                     value = value2.Baked.BakedName;
 
                 if (value == null)
-                    nowTesselatingShape?.Textures?.TryGetValue(textureCode, out value);
+                    state.TesselatingShape?.Textures?.TryGetValue(textureCode, out value);
 
                 if (value == null)
                 {
@@ -225,8 +330,7 @@ namespace canjewelry.src.items
 
         public virtual MeshData genMesh(ICoreClientAPI capi, ItemStack itemstack, ITexPositionSource texSource)
         {
-            this.tmpTextures.Clear();
-            this.FillTextureDict(tmpTextures, itemstack);
+            PrepareTextures(itemstack);
             JsonObject attributes = itemstack.Collectible.Attributes;
             EntityProperties entityType = capi.World.GetEntityType(new AssetLocation(attributes?["wearerEntityCode"].ToString() ?? "player"));
             Shape loadedShape = entityType.Client.LoadedShape;
@@ -265,6 +369,7 @@ namespace canjewelry.src.items
                     return null;
                 }
 
+                PrepareShape(attachedShape, itemstack);
                 shape.StepParentShape(attachedShape, assetLocation.ToShortString(), @base.ToShortString(), capi.Logger, delegate { });
                 if (compositeShape.Overlays != null)
                 {
@@ -299,11 +404,38 @@ namespace canjewelry.src.items
             }
 
             MeshData meshData = genMesh(coreClientAPI, itemstack, this);
-            meshData.RenderPassesAndExtraBits.Fill(MeshDefaultRenderPass);
+            meshData?.RenderPassesAndExtraBits?.Fill(MeshDefaultRenderPass);
             return meshData;
         }
 
         protected virtual short MeshDefaultRenderPass => 1;
+
+        /// <summary>
+        /// Mesh of the stack's own shape alone, not stepparented onto the wearer, for showing the
+        /// piece off the body (a jewelry box, a display). The elements keep the coordinates they
+        /// have in the shape file, so a caller places it by the mesh's bounds, not by its origin.
+        /// </summary>
+        public virtual MeshData GenStandaloneMesh(ItemStack itemstack, ITextureAtlasAPI targetAtlas)
+        {
+            if (api is not ICoreClientAPI capi) return null;
+
+            CompositeShape compositeShape = GetStackShape(itemstack);
+            if (compositeShape == null) return null;
+
+            Shape shape = Vintagestory.API.Common.Shape.TryGet(capi, compositeShape.Base.CopyWithPathPrefixAndAppendixOnce("shapes/", ".json"));
+            if (shape == null) return null;
+
+            curAtlas = targetAtlas;
+            PrepareTextures(itemstack);
+            PrepareShape(shape, itemstack);
+
+            nowTesselatingShape = shape;
+            capi.Tesselator.TesselateShape(Code.FirstCodePart(), shape, out MeshData mesh, this);
+            nowTesselatingShape = null;
+
+            if (targetAtlas != capi.ItemTextureAtlas) mesh.RenderPassesAndExtraBits.Fill(MeshDefaultRenderPass);
+            return mesh;
+        }
 
         public override void OnBeforeRender(ICoreClientAPI capi, ItemStack itemstack, EnumItemRenderTarget target, ref ItemRenderInfo renderinfo)
         {
@@ -315,15 +447,36 @@ namespace canjewelry.src.items
                 renderinfo.Transform.Translation.Y = this.curOffY * 1.2f;
                 renderinfo.Transform.Translation.Z = this.curOffY * 1.2f;
             }
-            int meshrefid = itemstack.TempAttributes.GetInt("meshRefId", 0);
-            if (meshrefid == 0 || !this.meshrefs.TryGetValue(meshrefid, out renderinfo.ModelRef))
+            string key = GetMeshCacheKey(itemstack) + utils.CANTarnish.CacheSuffix(canjewelry.config?.Tarnish, itemstack)
+                + GemsCacheSuffix(itemstack);
+            MeshRefLru cache = this.meshrefs;
+            if (!cache.TryGet(key, out MultiTextureMeshRef modelref))
             {
-                int id = this.meshrefs.Count + 1;
-                MultiTextureMeshRef modelref = capi.Render.UploadMultiTextureMesh(this.GenMesh(itemstack, capi.ItemTextureAtlas));
-                renderinfo.ModelRef = (this.meshrefs[id] = modelref);
-                itemstack.TempAttributes.SetInt("meshRefId", id);
+                MeshData mesh = this.GenMesh(itemstack, capi.ItemTextureAtlas);
+                // No shape: keep the item's default mesh rather than uploading nothing.
+                if (mesh == null)
+                {
+                    base.OnBeforeRender(capi, itemstack, target, ref renderinfo);
+                    return;
+                }
+                modelref = capi.Render.UploadMultiTextureMesh(mesh);
+                cache.Put(key, modelref);
             }
+            renderinfo.ModelRef = modelref;
             base.OnBeforeRender(capi, itemstack, target, ref renderinfo);
+        }
+
+        /// <summary>The gem type in every socket, so a stack changes mesh when a stone goes in or out.</summary>
+        protected static string GemsCacheSuffix(ItemStack stack)
+        {
+            ITreeAttribute sockets = stack.Attributes.GetTreeAttribute(CANJWConstants.ITEM_ENCRUSTED_STRING);
+            if (sockets == null) return "";
+            var sb = new StringBuilder("-gems");
+            foreach (var entry in sockets)
+            {
+                if (entry.Value is ITreeAttribute slot) sb.Append('-').Append(entry.Key).Append(':').Append(slot.GetString("gemtype"));
+            }
+            return sb.ToString();
         }
 
         public virtual Shape GetShape(ItemStack stack, Entity forEntity, string texturePrefixCode)
@@ -338,8 +491,15 @@ namespace canjewelry.src.items
                     compGearShape.Base, stack.Class, stack.Collectible.Code, shapePath);
                 return null;
             }
+            PrepareShape(gearShape, stack);
             return gearShape;
         }
+
+        /// <summary>
+        /// Last changes to a freshly loaded shape of this stack, before it is drawn in hand or worn.
+        /// Whatever it depends on has to be in GetMeshCacheKey too.
+        /// </summary>
+        protected virtual void PrepareShape(Shape shape, ItemStack stack) { }
 
         public virtual void CollectTextures(ItemStack stack, Shape shape, string texturePrefixCode, Dictionary<string, CompositeTexture> intoDict)
         {
@@ -350,9 +510,19 @@ namespace canjewelry.src.items
             // for genMesh. Filling it here would just leave one stack's textures lying around.
             var textures = new Dictionary<string, AssetLocation>();
             FillTextureDict(textures, stack);
+            utils.TarnishTint tarnish = utils.CANTarnish.Overlay(canjewelry.config?.Tarnish, stack);
 
             foreach (var texture in textures)
             {
+                if (tarnish != null && utils.CANTarnish.IsMetalTexture(texture.Value))
+                {
+                    CompositeTexture tinted = utils.CANTarnish.Tinted(capi, texture.Value, tarnish);
+                    capi.EntityTextureAtlas.GetOrInsertTexture(tinted, out int tintedSubId, out _);
+                    tinted.Baked.TextureSubId = tintedSubId;
+                    intoDict[texture.Key] = tinted;
+                    continue;
+                }
+
                 CompositeTexture ctex = new CompositeTexture { Base = texture.Value };
                 AssetLocation armorTexLoc = texture.Value;
                 int textureSubId;
@@ -373,30 +543,85 @@ namespace canjewelry.src.items
         public virtual CompositeShape GetAttachedShape(ItemStack stack, string slotCode) => GetStackShape(stack);
         public virtual string[] GetDisableElements(ItemStack stack) => null;
         public virtual string[] GetKeepElements(ItemStack stack) => null;
-        public virtual string GetTexturePrefixCode(ItemStack stack) => GetMeshCacheKey(stack);
+        // The tarnish step is part of both: a darker piece is another mesh with other textures.
+        public virtual string GetTexturePrefixCode(ItemStack stack)
+            => GetMeshCacheKey(stack) + utils.CANTarnish.CacheSuffix(canjewelry.config?.Tarnish, stack);
         public virtual bool IsAttachable(Entity toEntity, ItemStack itemStack) => true;
 
-        public virtual string GetMeshCacheKey(ItemSlot slot) => GetMeshCacheKey(slot.Itemstack);
+        public virtual string GetMeshCacheKey(ItemSlot slot)
+            => GetMeshCacheKey(slot.Itemstack) + utils.CANTarnish.CacheSuffix(canjewelry.config?.Tarnish, slot.Itemstack);
         public abstract string GetMeshCacheKey(ItemStack itemstack);
+
+        // Polishing works like the vanilla sewing kit: a cloth (canPolishStrength) on the mouse
+        // cursor, clicked onto a tarnished piece, takes that much tarnish off and is used up.
+        private static float PolishStrength(ItemStack stack)
+            => stack?.ItemAttributes?["canPolishStrength"].AsFloat(0f) ?? 0f;
+
+        public override int GetMergableQuantity(ItemStack sinkStack, ItemStack sourceStack, EnumMergePriority priority)
+        {
+            if (priority == EnumMergePriority.DirectMerge && PolishStrength(sourceStack) > 0f)
+            {
+                return utils.CANTarnish.Get(sinkStack) > 0f ? 1 : 0;
+            }
+            return base.GetMergableQuantity(sinkStack, sourceStack, priority);
+        }
+
+        public override void TryMergeStacks(ItemStackMergeOperation op)
+        {
+            float strength = PolishStrength(op.SourceSlot.Itemstack);
+            if (op.CurrentPriority == EnumMergePriority.DirectMerge && strength > 0f)
+            {
+                ItemStack piece = op.SinkSlot.Itemstack;
+                float tarnish = utils.CANTarnish.Get(piece);
+                if (tarnish > 0f)
+                {
+                    utils.CANTarnish.Set(piece, tarnish - strength);
+                    op.MovedQuantity = 1;
+                    op.SourceSlot.TakeOut(1);
+                    op.SourceSlot.MarkDirty();
+                    op.SinkSlot.MarkDirty();
+                }
+                return;
+            }
+            base.TryMergeStacks(op);
+        }
+
+        /// <summary>
+        /// The mod's name for a slot it adds, else the game's for a vanilla one (head, face,
+        /// neck...), else the code itself.
+        /// </summary>
+        private static string ClothCategoryName(string category)
+        {
+            string own = "canjewelry:clothcategory-" + category;
+            if (Lang.HasTranslation(own)) return Lang.Get(own);
+            string game = "game:clothcategory-" + category.ToLowerInvariant();
+            return Lang.HasTranslation(game) ? Lang.Get(game) : category;
+        }
 
         public override void GetHeldItemInfo(ItemSlot inSlot, StringBuilder dsc, IWorldAccessor world, bool withDebugInfo)
         {
             base.GetHeldItemInfo(inSlot, dsc, world, withDebugInfo);
 
+            if (canjewelry.config?.Tarnish?.Enabled == true && utils.CANTarnish.DaysToFull(canjewelry.config.Tarnish, inSlot.Itemstack) > 0f)
+            {
+                float tarnish = utils.CANTarnish.Get(inSlot.Itemstack);
+                dsc.AppendLine(Lang.Get("canjewelry:item-shine", (int)Math.Round((1f - tarnish) * 100)));
+                if (tarnish > 0f)
+                {
+                    dsc.AppendLine(Lang.Get("canjewelry:item-tarnish-buff-loss",
+                        (int)Math.Round((1f - utils.CANTarnish.BuffMult(canjewelry.config.Tarnish, inSlot.Itemstack)) * 100)));
+                }
+            }
+
             if ((api as ICoreClientAPI).Settings.Bool["extendedDebugInfo"])
             {
-                if (inSlot.Itemstack.Attributes.HasAttribute("clothescategory"))
-                {
-                    dsc.AppendLine(Lang.Get("Cloth Category: {0}", Lang.Get("canjewelry:clothcategory-" + inSlot.Itemstack.Attributes.GetString("clothescategory"))));
-                }
-                else if (DressType == EnumCharacterDressType.Unknown)
-                {
-                    dsc.AppendLine(Lang.Get("Cloth Category: Unknown"));
-                }
-                else
-                {
-                    dsc.AppendLine(Lang.Get("Cloth Category: {0}", Lang.Get("canjewelry:clothcategory-" + inSlot.Itemstack.ItemAttributes["clothescategory"].AsString())));
-                }
+                // The mod's own slots (forehead, nose, waist...) are not in the vanilla enum, so
+                // DressType is Unknown for them although the item names a category.
+                string category = inSlot.Itemstack.Attributes.GetString("clothescategory", null)
+                    ?? inSlot.Itemstack.ItemAttributes?["clothescategory"].AsString(null);
+                dsc.AppendLine(category == null
+                    ? Lang.Get("Cloth Category: Unknown")
+                    : Lang.Get("Cloth Category: {0}", ClothCategoryName(category)));
             }
         }
     }

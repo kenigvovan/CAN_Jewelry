@@ -77,7 +77,7 @@ namespace canjewelry.src.eb
 
         protected void Inventory_SlotModifiedBackpack(int slotid)
         {
-            if (entity is EntityPlayer entityPlayer && entityPlayer.Player.InventoryManager.GetOwnInventory("backpack")[slotid] is ItemSlotBackpack)
+            if (entity is EntityPlayer entityPlayer && entityPlayer.Player.InventoryManager.GetOwnInventory(Vintagestory.API.Config.GlobalConstants.backpackInvClassName)[slotid] is ItemSlotBackpack)
             {
                 entity.MarkShapeModified();
             }

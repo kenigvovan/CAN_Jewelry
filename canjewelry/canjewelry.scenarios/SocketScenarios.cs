@@ -161,9 +161,9 @@ public class SocketScenarios : SocketScenarioBase
         {
             Item item = World.Api.World.GetItem(new AssetLocation(pair.Key));
             if (item == null) continue;
-            Assert.Equal(pair.Value, item.Attributes[CANJWConstants.LEVEL_OF_SOSCKET_STRING].AsInt(-1));
+            Assert.Equal(pair.Value, item.Attributes[CANJWConstants.LEVEL_OF_SOCKET_STRING].AsInt(-1));
         }
-        Assert.Equal(3, Stack(SteelSocket).Collectible.Attributes[CANJWConstants.LEVEL_OF_SOSCKET_STRING].AsInt());
+        Assert.Equal(3, Stack(SteelSocket).Collectible.Attributes[CANJWConstants.LEVEL_OF_SOCKET_STRING].AsInt());
         await World.Ticks(1);
     }
 

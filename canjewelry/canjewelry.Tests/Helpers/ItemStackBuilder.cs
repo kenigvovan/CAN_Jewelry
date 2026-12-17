@@ -39,7 +39,7 @@ namespace canjewelry.Tests.Helpers
         {
             var item = new TestItem();
             item.Attributes = new JsonObject(JToken.Parse($@"{{
-                ""{CANJWConstants.LEVEL_OF_SOSCKET_STRING}"": {level}
+                ""{CANJWConstants.LEVEL_OF_SOCKET_STRING}"": {level}
             }}"));
             item.Code = new AssetLocation("canjewelry:cansocket-iron");
             return new ItemStack(item);
